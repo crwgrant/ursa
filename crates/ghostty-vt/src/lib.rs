@@ -1,85 +1,59 @@
-//! Thin safe wrapper around `libghostty-vt`.
-//!
-//! A [`Terminal`] owns a `GhosttyTerminal` handle and frees it on drop.
-//! The type is `!Send` and `!Sync`: libghostty-vt requires all access to one
-//! terminal to be serialized on a single thread.
+//! Zero-dependency Rust bindings for `libghostty-vt`.
 
 mod ffi;
 
-use core::ptr;
+pub mod error;
+pub mod fmt;
+pub mod key;
+pub mod paste;
+pub mod render;
+pub mod screen;
+pub mod selection;
+pub mod snapshot;
+pub mod style;
+pub mod terminal;
 
-pub use ffi::{Allocator, AllocatorVtable, MemoryUsage, Result as FfiResult, sized_init};
+pub use crate::{error::Error, render::RenderState, terminal::Terminal};
 
-/// Failed to create or configure a terminal.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Error {
-    pub result: FfiResult,
-}
-
-/// Owned terminal emulator. Wraps `ghostty_terminal_*`.
-pub struct Terminal {
-    raw: ffi::Terminal,
-}
-
-impl Terminal {
-    /// Create an 80×24 terminal with the library default allocator.
-    #[inline]
-    pub fn new() -> core::result::Result<Self, Error> {
-        Self::with_size(80, 24)
-    }
-
-    /// Create a terminal of `cols`×`rows` cells.
-    #[inline]
-    pub fn with_size(cols: u16, rows: u16) -> core::result::Result<Self, Error> {
-        let mut raw: ffi::Terminal = ptr::null_mut();
-        let result = unsafe { ffi::ghostty_terminal_new(ptr::null(), &mut raw, cols, rows) };
-        if result.is_ok() && !raw.is_null() {
-            Ok(Self { raw })
-        } else {
-            Err(Error { result })
-        }
-    }
-
-    /// Feed VT bytes into the parser. Never fails; malformed input is ignored.
-    #[inline]
-    pub fn vt_write(&mut self, data: &[u8]) {
-        unsafe {
-            ffi::ghostty_terminal_vt_write(self.raw, data.as_ptr(), data.len());
-        }
-    }
-
-    #[inline]
-    pub fn as_raw(&self) -> ffi::Terminal {
-        self.raw
-    }
-}
-
-impl Drop for Terminal {
-    #[inline]
-    fn drop(&mut self) {
-        unsafe {
-            ffi::ghostty_terminal_free(self.raw);
-        }
-        self.raw = ptr::null_mut();
-    }
-}
+pub use ffi::{Allocator, AllocatorVtable, sized as sized_init};
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use core::mem;
+    use crate::style::RgbColor;
 
     #[test]
-    fn memory_usage_size_field_matches_layout() {
-        let usage = MemoryUsage::new();
-        assert_eq!(usage.size, mem::size_of::<MemoryUsage>());
-        assert!(!usage.compression_supported);
-        assert_eq!(usage.primary_pages, 0);
+    fn abi_layouts() {
+        assert_eq!(core::mem::size_of::<ffi::GridRef>(), 16);
+        assert_eq!(core::mem::size_of::<ffi::Selection>(), 40);
+        assert_eq!(core::mem::size_of::<ffi::Style>(), 16);
+        assert_eq!(core::mem::size_of::<ffi::StyleColor>(), 4);
     }
 
     #[test]
     fn terminal_lifecycle() {
-        let mut terminal = Terminal::with_size(80, 24).expect("ghostty_terminal_new");
+        let mut terminal = Terminal::new(80, 24).expect("ghostty_terminal_new");
         terminal.vt_write(b"Hello, \x1b[1;32mworld\x1b[0m!\r\n");
+    }
+
+    #[test]
+    fn terminal_options_match_this_abi() {
+        let mut terminal = Terminal::new(80, 24).expect("ghostty_terminal_new");
+        terminal.set_continuation_max_bytes(64 * 1024).expect("continuation");
+        terminal.set_scrollback_max_lines(Some(10_000)).expect("scrollback");
+        terminal
+            .set_default_fg_color(Some(RgbColor { r: 1, g: 2, b: 3 }))
+            .expect("fg");
+        terminal
+            .on_pty_write(|_, _| {})
+            .expect("write_pty")
+            .on_size(|_| None)
+            .expect("size")
+            .on_xtversion(|_| Some("ursa"))
+            .expect("xtversion");
+        terminal.vt_write(b"hello\r\n");
+        let mut state = RenderState::new().expect("render");
+        let snapshot = state.update(&terminal).expect("update");
+        assert!(snapshot.rows().expect("rows") > 0);
     }
 }
