@@ -29,11 +29,20 @@ A native terminal with a reliable bearing, built in Rust with [GPUI Kit](https:/
 
 - macOS, Windows, or Linux
 - [Rust](https://rustup.rs/) (stable)
-- A [libghostty-vt](https://lib.ghostty.org/vt/) static library for your target in `crates/ghostty-vt/vendor/<TARGET>/`. This repo currently vendors Apple Silicon macOS (`aarch64-apple-darwin/libghostty-vt.a`). For other targets, copy `libghostty-vt.a` (or `ghostty-vt.lib` on MSVC Windows) into the matching folder. `cargo run` links that archive; it does not compile Zig.
+- A [libghostty-vt](https://lib.ghostty.org/vt/) static library for your target in `crates/ghostty-vt/vendor/<TARGET>/`. This repo vendors:
+
+  | Target | File |
+  | --- | --- |
+  | `aarch64-apple-darwin` | `libghostty-vt.a` |
+  | `x86_64-unknown-linux-gnu` | `libghostty-vt.a` |
+  | `aarch64-unknown-linux-gnu` | `libghostty-vt.a` |
+  | `x86_64-pc-windows-msvc` | `ghostty-vt-static.lib` |
+
+  `cargo run` links that archive; it does not compile Zig.
 - On macOS, [Xcode](https://developer.apple.com/xcode/) (not only Command Line Tools) so GPUI can compile Metal shaders
 - [cargo-packager](https://crates.io/crates/cargo-packager) if you want a packaged app (`cargo install cargo-packager --locked`): a `.app` / `.dmg` on macOS, an NSIS installer on Windows, or a `.deb` / `.AppImage` on Linux
 
-To rebuild the vendored library from [Ghostty](https://github.com/ghostty-org/ghostty) source you need [Zig](https://ziglang.org/) **0.17.x**. Copy the resulting `libghostty-vt.a` (or `ghostty-vt.lib`) into `crates/ghostty-vt/vendor/<TARGET>/`.
+To rebuild a vendored library from [Ghostty](https://github.com/ghostty-org/ghostty) source you need [Zig](https://ziglang.org/) **0.17.x**. Copy `libghostty-vt.a` (Unix) or `ghostty-vt-static.lib` (Windows; not the small `ghostty-vt.lib` DLL import library) into `crates/ghostty-vt/vendor/<TARGET>/`.
 
 The repo’s `.cargo/config.toml` sets `DEVELOPER_DIR` to `/Applications/Xcode.app/Contents/Developer` when it is not already set.
 
@@ -111,7 +120,7 @@ cargo-packager only uses **PNG** icons on Linux (it skips `.icns` and `.ico`). I
 
 ## Release builds
 
-Publishing a GitHub Release runs `.github/workflows/release.yml`. That workflow packages Ursa on macOS (`.dmg`), Windows (NSIS installer), and Linux (`.deb` and `.AppImage`) and attaches those files to the release. It does not run on pull requests or ordinary pushes. Linux and Windows packaging need a vendored `libghostty-vt` for those targets; pull-request CI (`.github/workflows/rust.yml`) runs on macOS, where this repo already vendors the library.
+Publishing a GitHub Release runs `.github/workflows/release.yml`. That workflow packages Ursa on macOS (`.dmg`), Windows (NSIS installer), and Linux (`.deb` and `.AppImage`) and attaches those files to the release. It does not run on pull requests or ordinary pushes. Pull-request CI (`.github/workflows/rust.yml`) runs on macOS.
 
 ## Shortcuts
 

@@ -21,21 +21,29 @@ fn main() {
              expected: {lib_path}\n\
              copy the library into crates/ghostty-vt/vendor/{target}/\n\
              unix:    libghostty-vt.a\n\
-             windows: ghostty-vt.lib (MSVC) or libghostty-vt.a (gnu)",
+             windows: ghostty-vt-static.lib",
             lib_path = lib_path.display(),
         );
     }
 
     println!("cargo:rustc-link-search=native={}", vendor.display());
-    println!("cargo:rustc-link-lib=static=ghostty-vt");
+    println!("cargo:rustc-link-lib=static={}", static_lib_link_name(&os));
     emit_system_libs(&os, &env_abi);
 }
 
-fn static_lib_filename(os: &str, env_abi: &str) -> &'static str {
-    if os == "windows" && env_abi != "gnu" {
-        "ghostty-vt.lib"
+fn static_lib_filename(os: &str, _env_abi: &str) -> &'static str {
+    if os == "windows" {
+        "ghostty-vt-static.lib"
     } else {
         "libghostty-vt.a"
+    }
+}
+
+fn static_lib_link_name(os: &str) -> &'static str {
+    if os == "windows" {
+        "ghostty-vt-static"
+    } else {
+        "ghostty-vt"
     }
 }
 
