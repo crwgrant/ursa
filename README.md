@@ -1,6 +1,6 @@
 # Ursa
 
-A native terminal with a reliable bearing, built in Rust with [GPUI Kit](https://gpui-kit.com) (GPUI Fast) and [libghostty-vt](https://github.com/uzaaft/libghostty-rs). Each window can show a left sidebar of sessions; each session has horizontal tabs, and each tab can split into panes that each talk to your login shell over a PTY. **Settings → Session sidebar** can hide the list so the window is only horizontal tabs.
+A native terminal with a reliable bearing, built in Rust with [GPUI Kit](https://gpui-kit.com) (GPUI Fast) and [libghostty-vt](https://lib.ghostty.org/vt/). Each window can show a left sidebar of sessions; each session has horizontal tabs, and each tab can split into panes that each talk to your login shell over a PTY. **Settings → Session sidebar** can hide the list so the window is only horizontal tabs.
 
 ![Ursa](docs/screenshot.png)
 
@@ -29,9 +29,11 @@ A native terminal with a reliable bearing, built in Rust with [GPUI Kit](https:/
 
 - macOS, Windows, or Linux
 - [Rust](https://rustup.rs/) (stable)
-- [Zig](https://ziglang.org/) **0.17.x** for the libghostty-vt build. Ghostty only compiles with that exact series; Homebrew’s `zig` formula is fine when it is 0.17. Older 0.16.x compilers fail on current libghostty-rs.
+- A [libghostty-vt](https://lib.ghostty.org/vt/) static library for your target in `crates/ghostty-vt/vendor/<TARGET>/`. This repo currently vendors Apple Silicon macOS (`aarch64-apple-darwin/libghostty-vt.a`). For other targets, copy `libghostty-vt.a` (or `ghostty-vt.lib` on MSVC Windows) into the matching folder. `cargo run` links that archive; it does not compile Zig.
 - On macOS, [Xcode](https://developer.apple.com/xcode/) (not only Command Line Tools) so GPUI can compile Metal shaders
 - [cargo-packager](https://crates.io/crates/cargo-packager) if you want a packaged app (`cargo install cargo-packager --locked`): a `.app` / `.dmg` on macOS, an NSIS installer on Windows, or a `.deb` / `.AppImage` on Linux
+
+To rebuild the vendored library from [Ghostty](https://github.com/ghostty-org/ghostty) source you need [Zig](https://ziglang.org/) **0.17.x**. Copy the resulting `libghostty-vt.a` (or `ghostty-vt.lib`) into `crates/ghostty-vt/vendor/<TARGET>/`.
 
 The repo’s `.cargo/config.toml` sets `DEVELOPER_DIR` to `/Applications/Xcode.app/Contents/Developer` when it is not already set.
 
@@ -109,7 +111,7 @@ cargo-packager only uses **PNG** icons on Linux (it skips `.icns` and `.ico`). I
 
 ## Release builds
 
-Publishing a GitHub Release runs `.github/workflows/release.yml`. That workflow packages Ursa on macOS (`.dmg`), Windows (NSIS installer), and Linux (`.deb` and `.AppImage`) and attaches those files to the release. It does not run on pull requests or ordinary pushes.
+Publishing a GitHub Release runs `.github/workflows/release.yml`. That workflow packages Ursa on macOS (`.dmg`), Windows (NSIS installer), and Linux (`.deb` and `.AppImage`) and attaches those files to the release. It does not run on pull requests or ordinary pushes. Linux and Windows packaging need a vendored `libghostty-vt` for those targets; pull-request CI (`.github/workflows/rust.yml`) runs on macOS, where this repo already vendors the library.
 
 ## Shortcuts
 
@@ -306,4 +308,4 @@ Config parse/round-trip tests live in `src/config.rs` (`cargo test`). A broader 
 
 Ursa is MIT. See [LICENSE](LICENSE).
 
-It uses [libghostty](https://github.com/ghostty-org/ghostty) (MIT) through the [libghostty-vt](https://github.com/uzaaft/libghostty-rs) Rust bindings (MIT OR Apache-2.0), and [GPUI Kit](https://gpui-kit.com) with [GPUI Fast](https://github.com/longbridge/gpui-fast) on [GPUI](https://gpui.rs) (Apache-2.0). Copyright notices are in [NOTICE](NOTICE). Full license texts are in [licenses/](licenses/).
+It uses [libghostty](https://github.com/ghostty-org/ghostty) (MIT) through the in-tree `ghostty-vt` crate, and [GPUI Kit](https://gpui-kit.com) with [GPUI Fast](https://github.com/longbridge/gpui-fast) on [GPUI](https://gpui.rs) (Apache-2.0). Copyright notices are in [NOTICE](NOTICE). Full license texts are in [licenses/](licenses/).
