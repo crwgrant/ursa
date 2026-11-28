@@ -12,6 +12,7 @@ mod pty;
 mod session;
 mod settings;
 mod theme;
+mod update;
 
 use std::collections::HashMap;
 
@@ -45,6 +46,7 @@ actions!(
         ClearScreen,
         OpenSettings,
         OpenAbout,
+        CheckForUpdates,
         SplitRight,
         SplitDown,
         FocusNextPane,
@@ -1227,6 +1229,7 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &FocusPrevPane, window, cx| this.focus_offset(-1, window, cx)))
             .on_action(|_: &OpenSettings, _window, cx| crate::settings::open(cx))
             .on_action(|_: &OpenAbout, _window, cx| crate::about::open(cx))
+            .on_action(|_: &CheckForUpdates, _window, cx| crate::update::check(cx))
             .when(cfg!(not(target_os = "macos")), |workspace| {
                 workspace.child(TitleBar::new().child(self.menu_bar.clone()))
             })
@@ -2057,6 +2060,7 @@ fn main() {
         });
         cx.on_action(|_: &OpenSettings, cx| settings::open(cx));
         cx.on_action(|_: &OpenAbout, cx| about::open(cx));
+        cx.on_action(|_: &CheckForUpdates, cx| update::check(cx));
         cx.bind_keys(workspace_key_bindings());
         apply_app_menus(cx);
         cx.set_dock_menu(vec![MenuItem::action("New Window", NewWindow)]);
