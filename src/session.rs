@@ -823,9 +823,7 @@ impl Render for Session {
             .when(self.frame.has_selection, |el| {
                 el.on_action(cx.listener(|this, _: &crate::Copy, _window, cx| this.copy_selection(cx)))
             })
-            .when(clipboard_has_text(cx), |el| {
-                el.on_action(cx.listener(|this, _: &crate::Paste, _window, cx| this.paste_clipboard(cx)))
-            })
+            .on_action(cx.listener(|this, _: &crate::Paste, _window, cx| this.paste_clipboard(cx)))
             .on_action(cx.listener(|this, _: &crate::ClearScreen, _window, _cx| this.clear_screen()))
             .on_modifiers_changed(cx.listener(|this, event, window, cx| this.handle_modifiers(event, window, cx)))
             .on_scroll(cx.listener(|this, event, _window, cx| this.handle_scroll(event, cx)))
@@ -957,12 +955,6 @@ fn link_context_menu(menu: LinkMenu, cx: &mut Context<Session>) -> impl IntoElem
             cx.listener(|this, event, window, cx| this.handle_right_click(event, window, cx)),
         )
         .child(anchored().position(menu.position).anchor(Anchor::TopLeft).child(menu.menu))
-}
-
-pub fn clipboard_has_text(cx: &App) -> bool {
-    cx.read_from_clipboard()
-        .and_then(|item| item.text())
-        .is_some_and(|text| !text.is_empty())
 }
 
 fn link_modifier(modifiers: &gpui::Modifiers) -> bool {

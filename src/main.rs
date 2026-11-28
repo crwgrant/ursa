@@ -1202,9 +1202,7 @@ impl Render for Workspace {
             .when(self.can_copy(cx), |el| {
                 el.on_action(cx.listener(|this, _: &Copy, _window, cx| this.copy_active(cx)))
             })
-            .when(session::clipboard_has_text(cx), |el| {
-                el.on_action(cx.listener(|this, _: &Paste, _window, cx| this.paste_active(cx)))
-            })
+            .on_action(cx.listener(|this, _: &Paste, _window, cx| this.paste_active(cx)))
             .on_action(cx.listener(|this, _: &SelectAll, _window, cx| this.select_all_active(cx)))
             .on_action(cx.listener(|this, _: &ClearScreen, _window, cx| this.clear_active(cx)))
             .key_context("Workspace")
