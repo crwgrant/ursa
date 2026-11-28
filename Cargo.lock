@@ -1862,6 +1862,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "ghostty-vt"
+version = "0.1.0"
+
+[[package]]
 name = "gif"
 version = "0.13.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3411,18 +3415,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "int-enum"
-version = "1.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e366a1634cccc76b4cfd3e7580de9b605e4d93f1edac48d786c1f867c0def495"
-dependencies = [
- "proc-macro2",
- "proc-macro2-diagnostics",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
 name = "interpolate_name"
 version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3636,21 +3628,6 @@ dependencies = [
  "arbitrary",
  "cc",
 ]
-
-[[package]]
-name = "libghostty-vt"
-version = "0.2.1"
-source = "git+https://github.com/uzaaft/libghostty-rs?rev=575ed6b8#575ed6b8ceb79ffaf247ecf7e34333876b0d5be4"
-dependencies = [
- "bitflags 2.13.1",
- "int-enum",
- "libghostty-vt-sys",
-]
-
-[[package]]
-name = "libghostty-vt-sys"
-version = "0.2.1"
-source = "git+https://github.com/uzaaft/libghostty-rs?rev=575ed6b8#575ed6b8ceb79ffaf247ecf7e34333876b0d5be4"
 
 [[package]]
 name = "libloading"
@@ -5071,18 +5048,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "proc-macro2-diagnostics"
-version = "0.10.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "af066a9c399a26e020ada66a034357a868728e72cd426f3adcd35f80d88d88c8"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
- "version_check",
-]
-
-[[package]]
 name = "profiling"
 version = "1.0.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5699,8 +5664,8 @@ name = "rust-libghostty-terminal"
 version = "0.4.2"
 dependencies = [
  "flume 0.11.1",
+ "ghostty-vt",
  "gpui-kit",
- "libghostty-vt",
  "portable-pty",
  "serde",
  "toml 0.8.23",

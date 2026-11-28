@@ -15,7 +15,7 @@ use gpui::{
     ParentElement, Pixels, Render, ScrollEvent, Styled, Window, anchored, canvas, div, prelude::FluentBuilder, px, rgb,
 };
 
-use libghostty_vt::{
+use ghostty_vt::{
     Terminal,
     fmt::Format,
     key, paste,
@@ -1065,14 +1065,10 @@ fn apply_terminal_theme(terminal: &mut Terminal, colors: theme::Colors) -> Resul
     Ok(())
 }
 
-fn restore_terminal(
-    snapshot: Option<&[u8]>,
-    cols: u16,
-    rows: u16,
-) -> Result<(Terminal<'static, 'static>, bool), Box<dyn std::error::Error>> {
+fn restore_terminal(snapshot: Option<&[u8]>, cols: u16, rows: u16) -> Result<(Terminal, bool), Box<dyn std::error::Error>> {
     if let Some(bytes) = snapshot {
         if !bytes.is_empty() {
-            if let Ok(terminal) = libghostty_vt::snapshot::Decoder::new_buf(bytes).and_then(|decoder| decoder.decode()) {
+            if let Ok(terminal) = ghostty_vt::snapshot::Decoder::new_buf(bytes).and_then(|decoder| decoder.decode()) {
                 return Ok((terminal, true));
             }
         }
@@ -1332,7 +1328,7 @@ fn run_emulator(
     Ok(())
 }
 
-fn viewport_ref<'t>(terminal: &'t Terminal<'_, '_>, pointer: SelectPointer) -> Option<libghostty_vt::screen::GridRef<'t>> {
+fn viewport_ref<'t>(terminal: &'t Terminal, pointer: SelectPointer) -> Option<ghostty_vt::screen::GridRef<'t>> {
     terminal
         .grid_ref(Point::Viewport(PointCoordinate {
             x: pointer.col,
@@ -1416,7 +1412,7 @@ fn write_paste(pty: &PtyIo, terminal: &Terminal, text: String) {
                 pty::write_pty(&pty.writer, &buf[..len]);
                 break;
             }
-            Err(libghostty_vt::Error::OutOfSpace { required }) if required > buf.len() => {
+            Err(ghostty_vt::Error::OutOfSpace { required }) if required > buf.len() => {
                 buf.resize(required, 0);
                 data.clone_from(&original);
             }

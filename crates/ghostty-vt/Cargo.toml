@@ -1,0 +1,9 @@
+[package]
+name = "ghostty-vt"
+version = "0.1.0"
+edition = "2021"
+description = "Zero-dependency Rust bindings for libghostty-vt"
+publish = false
+
+[lib]
+path = "src/lib.rs"

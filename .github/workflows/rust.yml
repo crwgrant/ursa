@@ -11,46 +11,24 @@ env:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Linux dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            build-essential \
-            clang \
-            cmake \
-            pkg-config \
-            libfontconfig-dev \
-            libwayland-dev \
-            libx11-dev \
-            libx11-xcb-dev \
-            libxcb1-dev \
-            libxcb-randr0-dev \
-            libxcb-render0-dev \
-            libxcb-shape0-dev \
-            libxcb-xfixes0-dev \
-            libxkbcommon-dev \
-            libxkbcommon-x11-dev
+      - name: Select Xcode
+        run: sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
 
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt
 
-      - uses: mlugg/setup-zig@v2
-        with:
-          version: "0.17.0"
-
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: ci
-          cache-on-failure: true
           cache-workspace-crates: true
 
       - name: Format
         run: cargo fmt --check
 
       - name: Test
-        run: cargo test
+        run: cargo test --workspace

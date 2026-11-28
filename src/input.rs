@@ -1,5 +1,5 @@
+use ghostty_vt::key::{self, Key};
 use gpui::{Keystroke, Modifiers};
-use libghostty_vt::key::{self, Key};
 
 pub struct EncodedKey {
     pub key: Key,

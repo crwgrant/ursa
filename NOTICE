@@ -12,15 +12,6 @@ License: MIT
 https://github.com/ghostty-org/ghostty
 See licenses/ghostty.txt
 
-libghostty-vt (Rust bindings)
------------------------------
-Rust bindings for libghostty-vt.
-
-Copyright (c) 2026 Uzair Aftab, Leah Amelia Chen
-License: MIT OR Apache-2.0
-https://github.com/uzaaft/libghostty-rs
-See licenses/libghostty-rs.txt
-
 GPUI
 ----
 The user interface is built with GPUI, Zed's GPU-accelerated UI framework.

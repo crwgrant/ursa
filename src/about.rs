@@ -185,7 +185,6 @@ mod tests {
     fn notice_attributes_libghostty_and_gpui() {
         let notice = include_str!("../NOTICE");
         assert!(notice.contains("Mitchell Hashimoto, Ghostty contributors"));
-        assert!(notice.contains("Uzair Aftab, Leah Amelia Chen"));
         assert!(notice.contains("Zed Industries, Inc."));
         assert!(notice.contains("licenses/ghostty.txt"));
         assert!(notice.contains("licenses/gpui.txt"));

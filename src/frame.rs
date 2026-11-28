@@ -1,16 +1,16 @@
 use std::path::PathBuf;
 
-use gpui::{
-    Bounds, ContentMask, Font, FontFallbacks, FontFeatures, FontStyle, FontWeight, Hsla, Pixels, Point, SharedString, TextAlign,
-    TextRun, UnderlineStyle, Window, fill, point, px, rgb, size,
-};
-use libghostty_vt::{
+use ghostty_vt::{
     Terminal,
     error::Error,
     render::{CellIterator, RenderState, RowIterator},
     screen::CellWide,
     style::RgbColor,
     terminal::{Point as TermPoint, PointCoordinate},
+};
+use gpui::{
+    Bounds, ContentMask, Font, FontFallbacks, FontFeatures, FontStyle, FontWeight, Hsla, Pixels, Point, SharedString, TextAlign,
+    TextRun, UnderlineStyle, Window, fill, point, px, rgb, size,
 };
 
 use crate::theme;
@@ -78,8 +78,8 @@ impl Scrollbar {
     }
 }
 
-impl From<libghostty_vt::terminal::Scrollbar> for Scrollbar {
-    fn from(value: libghostty_vt::terminal::Scrollbar) -> Self {
+impl From<ghostty_vt::terminal::Scrollbar> for Scrollbar {
+    fn from(value: ghostty_vt::terminal::Scrollbar) -> Self {
         Self {
             total: value.total,
             offset: value.offset,
@@ -171,12 +171,12 @@ impl Rgb {
     }
 }
 
-pub fn capture<'alloc>(
-    terminal: &Terminal<'alloc, '_>,
-    render_state: &mut RenderState<'alloc>,
-    row_it: &mut RowIterator<'alloc>,
-    cell_it: &mut CellIterator<'alloc>,
-) -> libghostty_vt::error::Result<Frame> {
+pub fn capture(
+    terminal: &Terminal,
+    render_state: &mut RenderState,
+    row_it: &mut RowIterator,
+    cell_it: &mut CellIterator,
+) -> ghostty_vt::error::Result<Frame> {
     let snapshot = render_state.update(terminal)?;
     let colors = snapshot.colors()?;
     let mut rows = Vec::with_capacity(snapshot.rows()? as usize);
@@ -374,12 +374,7 @@ fn cursor_cover(frame: &Frame) -> Option<(u16, u16, u16)> {
     Some((cursor.x, cursor.y, 1))
 }
 
-fn hyperlink_uri(
-    terminal: &Terminal<'_, '_>,
-    col: u16,
-    row: u32,
-    cell: &libghostty_vt::render::CellIteration<'_, '_>,
-) -> Option<String> {
+fn hyperlink_uri(terminal: &Terminal, col: u16, row: u32, cell: &ghostty_vt::render::CellIteration<'_>) -> Option<String> {
     let raw = cell.raw_cell().ok()?;
     if !raw.has_hyperlink().ok()? {
         return None;

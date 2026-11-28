@@ -20,7 +20,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     strategy:
-      fail-fast: false
+      fail-fast: true
       matrix:
         include:
           - name: macOS
@@ -62,10 +62,6 @@ jobs:
             libxkbcommon-x11-dev
 
       - uses: dtolnay/rust-toolchain@stable
-
-      - uses: mlugg/setup-zig@v2
-        with:
-          version: "0.17.0"
 
       - uses: Swatinem/rust-cache@v2
         with:
