@@ -1,7 +1,7 @@
 //! Manual `libghostty-vt` C ABI. Layouts follow `<ghostty/vt.h>`.
 #![allow(dead_code)]
 
-use core::ffi::c_void;
+use core::ffi::{c_char, c_void};
 use core::marker::{PhantomData, PhantomPinned};
 
 pub const SUCCESS: i32 = 0;
@@ -12,6 +12,15 @@ pub const NO_VALUE: i32 = -4;
 pub const IO_ERROR: i32 = -5;
 pub const LIMIT_EXCEEDED: i32 = -6;
 pub const REJECTED: i32 = -7;
+pub const UNSUPPORTED: i32 = -8;
+
+pub const BUILD_INFO_SIMD: i32 = 1;
+pub const BUILD_INFO_VERSION_STRING: i32 = 5;
+pub const BUILD_INFO_VERSION_MAJOR: i32 = 6;
+pub const BUILD_INFO_VERSION_MINOR: i32 = 7;
+pub const BUILD_INFO_VERSION_PATCH: i32 = 8;
+pub const BUILD_INFO_VERSION_PRE: i32 = 9;
+pub const BUILD_INFO_VERSION_BUILD: i32 = 10;
 
 macro_rules! opaque {
     ($name:ident) => {
@@ -390,6 +399,8 @@ pub fn sized<T: Default>(mut value: T) -> T {
 }
 
 unsafe extern "C" {
+    pub fn ghostty_version() -> *const c_char;
+    pub fn ghostty_build_info(data: i32, out: *mut c_void) -> i32;
     pub fn ghostty_free(allocator: *const Allocator, ptr: *mut u8, len: usize);
     pub fn ghostty_terminal_new(allocator: *const Allocator, terminal: *mut Terminal, cols: u16, rows: u16) -> i32;
     pub fn ghostty_terminal_free(terminal: Terminal);

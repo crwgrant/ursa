@@ -21,7 +21,11 @@ identifier = "com.crwgrant.ursa"
 before-packaging-command = "cargo build --release"
 category = "Developer Tool"
 license-file = "LICENSE"
-resources = ["NOTICE", "licenses"]
+resources = [
+    "NOTICE",
+    "licenses",
+    { src = "crates/ghostty-vt/vendor/x86_64-pc-windows-msvc/ghostty-vt.dll", target = "ghostty-vt.dll" },
+]
 icons = ["packaging/AppIcon.icns", "packaging/AppIcon.ico", "packaging/linux/*.png"]
 
 [package.metadata.packager.deb]

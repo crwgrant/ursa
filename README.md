@@ -29,20 +29,48 @@ A native terminal with a reliable bearing, built in Rust with [GPUI Kit](https:/
 
 - macOS, Windows, or Linux
 - [Rust](https://rustup.rs/) (stable)
-- A [libghostty-vt](https://lib.ghostty.org/vt/) static library for your target in `crates/ghostty-vt/vendor/<TARGET>/`. This repo vendors:
+- [libghostty-vt](https://lib.ghostty.org/vt/) **1.0.2** (the latest release; not a `-dev` build) in `crates/ghostty-vt/vendor/<TARGET>/`. This repo vendors:
 
   | Target | File |
   | --- | --- |
   | `aarch64-apple-darwin` | `libghostty-vt.a` |
+  | `x86_64-apple-darwin` | `libghostty-vt.a` |
   | `x86_64-unknown-linux-gnu` | `libghostty-vt.a` |
   | `aarch64-unknown-linux-gnu` | `libghostty-vt.a` |
-  | `x86_64-pc-windows-msvc` | `ghostty-vt-static.lib` |
+  | `x86_64-pc-windows-msvc` | `ghostty-vt.dll` and `ghostty-vt.lib` |
 
-  `cargo run` links that archive; it does not compile Zig.
+  Unix targets link the static archive. Windows MSVC links the official DLL plus its import library (`ghostty-vt.lib`); `ghostty-vt-static.lib` is for clang/mingw/Zig, not MSVC `link.exe`. `cargo run` links those files; it does not compile Zig. On Windows, `ghostty-vt.dll` is copied next to `Ursa.exe`.
 - On macOS, [Xcode](https://developer.apple.com/xcode/) (not only Command Line Tools) so GPUI can compile Metal shaders
 - [cargo-packager](https://crates.io/crates/cargo-packager) if you want a packaged app (`cargo install cargo-packager --locked`): a `.app` / `.dmg` on macOS, an NSIS installer on Windows, or a `.deb` / `.AppImage` on Linux
 
-To rebuild a vendored library from [Ghostty](https://github.com/ghostty-org/ghostty) source you need [Zig](https://ziglang.org/) **0.17.x**. Copy `libghostty-vt.a` (Unix) or `ghostty-vt-static.lib` (Windows; not the small `ghostty-vt.lib` DLL import library) into `crates/ghostty-vt/vendor/<TARGET>/`.
+To rebuild the vendored **1.0.2** libraries from a [Ghostty](https://github.com/ghostty-org/ghostty) checkout, use Zig **0.17.x** and the `vt-1.0.2` tag. Leave `main` alone with a worktree:
+
+```bash
+git -C ~/projects/ghostty fetch --tags
+git -C ~/projects/ghostty worktree add /tmp/ghostty-vt-1.0.2 vt-1.0.2
+cd /tmp/ghostty-vt-1.0.2
+zig build -Demit-lib-vt -Doptimize=ReleaseFast
+```
+
+Or detach in the checkout itself:
+
+```bash
+cd ~/projects/ghostty
+git switch --detach vt-1.0.2
+zig build -Demit-lib-vt -Doptimize=ReleaseFast
+```
+
+Zig target OS names are `macos`, `linux`, and `windows` (not `apple-darwin`). Cross-compile with `-Dtarget=`:
+
+| Vendor directory | Zig `-Dtarget` | Copy from `zig-out` |
+| --- | --- | --- |
+| `aarch64-apple-darwin` | host | `lib/libghostty-vt.a` |
+| `x86_64-apple-darwin` | `x86_64-macos` | `lib/libghostty-vt.a` |
+| `x86_64-unknown-linux-gnu` | `x86_64-linux-gnu` | `lib/libghostty-vt.a` |
+| `aarch64-unknown-linux-gnu` | `aarch64-linux-gnu` | `lib/libghostty-vt.a` |
+| `x86_64-pc-windows-msvc` | `x86_64-windows-gnu` | `bin/ghostty-vt.dll` and `lib/ghostty-vt.lib` |
+
+`pkg-config` should report `Version: 1.0.2` (no `-dev`). The `vt-1.0.2` tag already stamps that; if a dirty tree would otherwise add a suffix, pass `-Dlib-version-string=1.0.2`.
 
 The repo’s `.cargo/config.toml` sets `DEVELOPER_DIR` to `/Applications/Xcode.app/Contents/Developer` when it is not already set.
 
@@ -76,7 +104,7 @@ This builds a release `Ursa.exe` and wraps it in an [NSIS](https://nsis.sourcefo
 cargo packager --release
 ```
 
-That is the same command as on macOS. It runs `cargo build --release` first (`before-packaging-command` in `Cargo.toml`). The default Windows format is NSIS; the setup `.exe` lands under `target/release` (the filename includes the version and architecture). You can also run `target/release/Ursa.exe` without installing.
+That is the same command as on macOS. It runs `cargo build --release` first (`before-packaging-command` in `Cargo.toml`). The default Windows format is NSIS; the setup `.exe` lands under `target/release` (the filename includes the version and architecture). `ghostty-vt.dll` is installed next to `Ursa.exe`. You can also run `target/release/Ursa.exe` without installing (keep the DLL beside it).
 
 Install the packager once if you have not already:
 

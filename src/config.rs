@@ -21,6 +21,9 @@ pub const WORKSPACE_MAX_TABS: usize = 16;
 const WINDOW_STATE_FILE: &str = "window.toml";
 const TAB_SNAPSHOT_DIR: &str = "state";
 const TAB_SNAPSHOT_MAX_BYTES: usize = 8 * 1024 * 1024;
+/// On-disk wrapper so session restore rejects snapshots from other libghostty-vt versions.
+const SNAPSHOT_MAGIC: &[u8] = b"ursa-snp\0";
+const SNAPSHOT_FORMAT: u8 = 1;
 
 static LAST_WINDOW_FRAME: Mutex<Option<WindowFrame>> = Mutex::new(None);
 static LAST_SIDEBAR_WIDTH: Mutex<Option<f32>> = Mutex::new(None);
@@ -1414,17 +1417,40 @@ pub fn read_pane_snapshot(session: usize, tab: usize, pane: usize) -> Option<Vec
     if bytes.is_empty() || bytes.len() > TAB_SNAPSHOT_MAX_BYTES {
         return None;
     }
-    Some(bytes)
+    unwrap_pane_snapshot(&bytes).map(Vec::from)
 }
 
 pub fn write_tab_snapshot(path: &Path, bytes: &[u8]) {
-    if bytes.is_empty() || bytes.len() > TAB_SNAPSHOT_MAX_BYTES {
+    if bytes.is_empty() {
+        return;
+    }
+    let wrapped = wrap_pane_snapshot(bytes);
+    if wrapped.len() > TAB_SNAPSHOT_MAX_BYTES {
         return;
     }
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    let _ = std::fs::write(path, bytes);
+    let _ = std::fs::write(path, wrapped);
+}
+
+fn wrap_pane_snapshot(bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(SNAPSHOT_MAGIC.len() + 1 + bytes.len());
+    out.extend_from_slice(SNAPSHOT_MAGIC);
+    out.push(SNAPSHOT_FORMAT);
+    out.extend_from_slice(bytes);
+    out
+}
+
+fn unwrap_pane_snapshot(bytes: &[u8]) -> Option<&[u8]> {
+    let header = SNAPSHOT_MAGIC.len() + 1;
+    if bytes.len() <= header || !bytes.starts_with(SNAPSHOT_MAGIC) {
+        return None;
+    }
+    if bytes[SNAPSHOT_MAGIC.len()] != SNAPSHOT_FORMAT {
+        return None;
+    }
+    Some(&bytes[header..])
 }
 
 fn legacy_tab_snapshot_path(session: usize, tab: usize) -> PathBuf {
@@ -2068,5 +2094,17 @@ mod tests {
         assert_eq!(small.height, WINDOW_MIN_HEIGHT);
         assert!(parse_window_frame("x = 1\ny = 2\n").is_none());
         assert!(parse_window_frame("x = nan\ny = 0\nwidth = 800\nheight = 600\n").is_none());
+    }
+
+    #[test]
+    fn pane_snapshot_roundtrip_is_versioned() {
+        let payload = b"ghostty-bytes";
+        let wrapped = wrap_pane_snapshot(payload);
+        assert!(wrapped.starts_with(SNAPSHOT_MAGIC));
+        assert_eq!(unwrap_pane_snapshot(&wrapped), Some(payload.as_slice()));
+        assert!(unwrap_pane_snapshot(payload).is_none());
+        let mut other_format = wrap_pane_snapshot(payload);
+        other_format[SNAPSHOT_MAGIC.len()] = SNAPSHOT_FORMAT + 1;
+        assert!(unwrap_pane_snapshot(&other_format).is_none());
     }
 }

@@ -12,8 +12,9 @@ pub mod selection;
 pub mod snapshot;
 pub mod style;
 pub mod terminal;
+pub mod version;
 
-pub use crate::{error::Error, render::RenderState, terminal::Terminal};
+pub use crate::{error::Error, render::RenderState, terminal::Terminal, version::version};
 
 pub use ffi::{Allocator, AllocatorVtable, sized as sized_init};
 
@@ -28,6 +29,16 @@ mod tests {
         assert_eq!(core::mem::size_of::<ffi::Selection>(), 40);
         assert_eq!(core::mem::size_of::<ffi::Style>(), 16);
         assert_eq!(core::mem::size_of::<ffi::StyleColor>(), 4);
+    }
+
+    #[test]
+    fn library_is_release_1_0_2() {
+        assert_eq!(version(), "1.0.2");
+        assert_eq!(version::version_major(), 1);
+        assert_eq!(version::version_minor(), 0);
+        assert_eq!(version::version_patch(), 2);
+        assert!(version::version_pre().is_empty());
+        assert!(!version().contains("-dev"));
     }
 
     #[test]

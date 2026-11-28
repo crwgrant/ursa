@@ -14,6 +14,13 @@ const TAGLINE: &str = env!("CARGO_PKG_DESCRIPTION");
 const GITHUB_URL: &str = env!("CARGO_PKG_REPOSITORY");
 const ICON_PNG: &[u8] = include_bytes!("../packaging/AppIcon-small.png");
 
+fn libghostty_credit() -> String {
+    format!(
+        "Uses libghostty-vt {} by Mitchell Hashimoto and Ghostty contributors.",
+        ghostty_vt::version()
+    )
+}
+
 #[derive(Default)]
 struct AboutUi {
     window: Option<gpui::AnyWindowHandle>,
@@ -134,11 +141,7 @@ impl Render for AboutPage {
                     .mt_2()
                     .items_center()
                     .gap_1()
-                    .child(
-                        Label::new("Uses libghostty by Mitchell Hashimoto and Ghostty contributors.")
-                            .text_xs()
-                            .text_color(theme.muted_foreground),
-                    )
+                    .child(Label::new(libghostty_credit()).text_xs().text_color(theme.muted_foreground))
                     .child(
                         Label::new("Uses GPUI Kit and GPUI Fast, built on GPUI by Zed Industries, Inc.")
                             .text_xs()
@@ -157,7 +160,7 @@ impl Render for AboutPage {
 
 #[cfg(test)]
 mod tests {
-    use super::{GITHUB_URL, VERSION, github_label};
+    use super::{GITHUB_URL, VERSION, github_label, libghostty_credit};
 
     #[test]
     fn version_comes_from_cargo() {
@@ -188,5 +191,12 @@ mod tests {
         assert!(notice.contains("Zed Industries, Inc."));
         assert!(notice.contains("licenses/ghostty.txt"));
         assert!(notice.contains("licenses/gpui.txt"));
+    }
+
+    #[test]
+    fn about_names_the_pinned_libghostty_release() {
+        let credit = libghostty_credit();
+        assert!(credit.contains("libghostty-vt 1.0.2"));
+        assert!(!credit.contains("-dev"));
     }
 }
