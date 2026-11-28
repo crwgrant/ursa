@@ -640,8 +640,8 @@ impl Workspace {
         self.active_session = index;
         self.subscribe_group(index, window, cx);
         self.focus_active(window, cx);
-        self.persist_layout(cx);
         cx.notify();
+        cx.defer_in(window, |this, _, cx| this.persist_layout(cx));
     }
 
     fn add_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -670,8 +670,8 @@ impl Workspace {
         group.active = index;
         self.subscribe_terminal(&session, window, cx);
         self.focus_active(window, cx);
-        self.persist_layout(cx);
         cx.notify();
+        cx.defer_in(window, |this, _, cx| this.persist_layout(cx));
     }
 
     fn select_session(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {

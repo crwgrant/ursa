@@ -85,6 +85,14 @@ pub struct GhosttyString {
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
+pub struct RenderStateRowSelection {
+    pub size: usize,
+    pub start_x: u16,
+    pub end_x: u16,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
 pub struct Buffer {
     pub ptr: *mut u8,
     pub cap: usize,
@@ -356,6 +364,7 @@ pub const CELL_HAS_HYPERLINK: i32 = 7;
 pub const ROW_WRAP: i32 = 1;
 
 pub const RENDER_ROWS: i32 = 2;
+pub const RENDER_DIRTY: i32 = 3;
 pub const RENDER_ROW_ITERATOR: i32 = 4;
 pub const RENDER_CURSOR_VISIBLE: i32 = 11;
 pub const RENDER_CURSOR_VIEWPORT_HAS_VALUE: i32 = 14;
@@ -364,6 +373,7 @@ pub const RENDER_CURSOR_VIEWPORT_Y: i32 = 16;
 pub const RENDER_COLORS: i32 = 19;
 pub const RENDER_ROW_RAW: i32 = 2;
 pub const RENDER_ROW_CELLS: i32 = 3;
+pub const RENDER_ROW_SELECTION: i32 = 4;
 pub const RENDER_CELL_RAW: i32 = 1;
 pub const RENDER_CELL_STYLE: i32 = 2;
 pub const RENDER_CELL_GRAPHEMES_LEN: i32 = 3;
@@ -426,10 +436,12 @@ unsafe extern "C" {
     pub fn ghostty_render_state_new(allocator: *const Allocator, state: *mut RenderState) -> i32;
     pub fn ghostty_render_state_free(state: RenderState);
     pub fn ghostty_render_state_update(state: RenderState, terminal: Terminal) -> i32;
+    pub fn ghostty_render_state_clean(state: RenderState) -> i32;
     pub fn ghostty_render_state_get(state: RenderState, data: i32, out: *mut c_void) -> i32;
     pub fn ghostty_render_state_row_iterator_new(allocator: *const Allocator, out: *mut RenderStateRowIterator) -> i32;
     pub fn ghostty_render_state_row_iterator_free(iterator: RenderStateRowIterator);
     pub fn ghostty_render_state_row_iterator_next(iterator: RenderStateRowIterator) -> bool;
+    pub fn ghostty_render_state_row_iterator_next_dirty(iterator: RenderStateRowIterator, out_y: *mut u16) -> bool;
     pub fn ghostty_render_state_row_get(iterator: RenderStateRowIterator, data: i32, out: *mut c_void) -> i32;
     pub fn ghostty_render_state_row_cells_new(allocator: *const Allocator, out: *mut RenderStateRowCells) -> i32;
     pub fn ghostty_render_state_row_cells_next(cells: RenderStateRowCells) -> bool;

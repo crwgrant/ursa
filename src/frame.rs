@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::{cell::RefCell, path::PathBuf, sync::Arc};
 
 use ghostty_vt::{
     Terminal,
@@ -19,7 +19,7 @@ use crate::theme;
 pub struct Frame {
     pub background: Rgb,
     pub _foreground: Rgb,
-    pub rows: Vec<FrameRow>,
+    pub rows: Vec<Arc<FrameRow>>,
     pub cursor: Option<CursorCell>,
     pub has_selection: bool,
     pub scrollbar: Scrollbar,
@@ -92,6 +92,7 @@ impl From<ghostty_vt::terminal::Scrollbar> for Scrollbar {
 pub struct FrameRow {
     pub spans: Vec<FrameSpan>,
     pub wrapped: bool,
+    selected: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -176,88 +177,40 @@ pub fn capture(
     render_state: &mut RenderState,
     row_it: &mut RowIterator,
     cell_it: &mut CellIterator,
-) -> ghostty_vt::error::Result<Frame> {
+    previous: Option<&Frame>,
+) -> ghostty_vt::error::Result<Option<Frame>> {
     let snapshot = render_state.update(terminal)?;
+    let dirty = snapshot.dirty()?;
+    if dirty == ghostty_vt::render::Dirty::False {
+        return Ok(None);
+    }
+
     let colors = snapshot.colors()?;
-    let mut rows = Vec::with_capacity(snapshot.rows()? as usize);
+    let row_count = snapshot.rows()? as usize;
     let mut text = String::with_capacity(16);
     let mut row_iter = row_it.update(&snapshot)?;
-    let mut row_idx = 0u32;
-    let mut has_selection = false;
+    let reuse = previous.filter(|frame| dirty == ghostty_vt::render::Dirty::Partial && frame.rows.len() == row_count);
 
-    while let Some(row) = row_iter.next() {
-        let wrapped = row.raw_row()?.is_wrapped().unwrap_or(false);
-        let mut spans = Vec::new();
-        let mut current: Option<FrameSpan> = None;
-        let mut cell_iter = cell_it.update(row)?;
-        let mut col = 0u16;
-
-        while let Some(cell) = cell_iter.next() {
-            let wide = cell
-                .raw_cell()
-                .ok()
-                .and_then(|raw| raw.wide().ok())
-                .unwrap_or(CellWide::Narrow);
-            let Some(columns) = display_columns(wide) else {
-                continue;
-            };
-
-            let graphemes = cell.graphemes_len()?;
-            let mut fg = cell.fg_color()?.unwrap_or(colors.foreground);
-            let mut bg = cell.bg_color()?;
-            let mut bold = false;
-
-            if cell.has_styling()? {
-                let style = cell.style()?;
-                if style.inverse {
-                    let default_bg = bg.unwrap_or(colors.background);
-                    bg = Some(fg);
-                    fg = default_bg;
-                }
-                bold = style.bold;
-            }
-
-            if cell.is_selected()? {
-                has_selection = true;
-                let selected_bg = bg.unwrap_or(colors.background);
-                bg = Some(fg);
-                fg = selected_bg;
-            }
-
-            let link = hyperlink_uri(terminal, col, row_idx, cell);
-
-            if graphemes == 0 {
-                flush_span(&mut spans, &mut current);
-                spans.push(empty_span(columns, fg, bg, bold, link));
-                col = col.saturating_add(columns);
+    let rows = if let Some(previous) = reuse {
+        let mut rows = previous.rows.clone();
+        while let Some(y) = row_iter.next_dirty() {
+            let index = y as usize;
+            if index >= rows.len() {
                 continue;
             }
-
-            text.clear();
-            cell.graphemes_utf8(&mut text)?;
-
-            let next = text_span(text.clone(), columns, fg, bg, bold, link);
-
-            match current.as_mut() {
-                Some(span) if can_merge(span, &next) => {
-                    span.text.push_str(&next.text);
-                    span.columns = span.columns.saturating_add(next.columns);
-                    span.cluster_bytes.extend_from_slice(&next.cluster_bytes);
-                    span.cluster_cols.extend_from_slice(&next.cluster_cols);
-                }
-                Some(_) => {
-                    flush_span(&mut spans, &mut current);
-                    current = Some(next);
-                }
-                None => current = Some(next),
-            }
-            col = col.saturating_add(columns);
+            rows[index] = Arc::new(capture_row(terminal, &row_iter, cell_it, colors, y as u32, &mut text)?);
         }
-
-        flush_span(&mut spans, &mut current);
-        rows.push(FrameRow { spans, wrapped });
-        row_idx += 1;
-    }
+        rows
+    } else {
+        let mut rows = Vec::with_capacity(row_count);
+        let mut row_idx = 0u32;
+        while row_iter.next().is_some() {
+            rows.push(Arc::new(capture_row(terminal, &row_iter, cell_it, colors, row_idx, &mut text)?));
+            row_idx += 1;
+        }
+        rows
+    };
+    let has_selection = rows.iter().any(|row| row.selected);
 
     let cursor = if snapshot.cursor_visible()? {
         snapshot.cursor_viewport()?.map(|vp| CursorCell { x: vp.x, y: vp.y })
@@ -267,13 +220,101 @@ pub fn capture(
 
     let scrollbar = terminal.scrollbar().ok().map(Scrollbar::from).unwrap_or_default();
 
-    Ok(Frame {
+    let frame = Frame {
         background: Rgb::from_ghostty(colors.background),
         _foreground: Rgb::from_ghostty(colors.foreground),
         rows,
         cursor,
         has_selection,
         scrollbar,
+    };
+    drop(row_iter);
+    drop(snapshot);
+    render_state.clean();
+    Ok(Some(frame))
+}
+
+fn capture_row(
+    terminal: &Terminal,
+    row: &ghostty_vt::render::RowIteration<'_>,
+    cell_it: &mut CellIterator,
+    colors: ghostty_vt::render::Colors,
+    row_idx: u32,
+    text: &mut String,
+) -> ghostty_vt::error::Result<FrameRow> {
+    let wrapped = row.raw_row()?.is_wrapped().unwrap_or(false);
+    let selected_range = row.selection().ok().flatten();
+    let mut spans = Vec::new();
+    let mut current: Option<FrameSpan> = None;
+    let mut cell_iter = cell_it.update(row)?;
+    let mut col = 0u16;
+
+    while let Some(cell) = cell_iter.next() {
+        let raw = cell.raw_cell().ok();
+        let wide = raw.and_then(|cell| cell.wide().ok()).unwrap_or(CellWide::Narrow);
+        let Some(columns) = display_columns(wide) else {
+            continue;
+        };
+
+        let mut fg = cell.fg_color()?.unwrap_or(colors.foreground);
+        let mut bg = cell.bg_color()?;
+        let mut bold = false;
+
+        if cell.has_styling()? {
+            let style = cell.style()?;
+            if style.inverse {
+                let default_bg = bg.unwrap_or(colors.background);
+                bg = Some(fg);
+                fg = default_bg;
+            }
+            bold = style.bold;
+        }
+
+        let selected =
+            selected_range.is_some_and(|(start, end)| col <= end && col.saturating_add(columns.saturating_sub(1)) >= start);
+        if selected {
+            let selected_bg = bg.unwrap_or(colors.background);
+            bg = Some(fg);
+            fg = selected_bg;
+        }
+
+        let link = if raw.is_some_and(|cell| cell.has_hyperlink().ok().unwrap_or(false)) {
+            hyperlink_uri(terminal, col, row_idx)
+        } else {
+            None
+        };
+
+        text.clear();
+        cell.graphemes_utf8(text)?;
+        if text.is_empty() {
+            flush_span(&mut spans, &mut current);
+            spans.push(empty_span(columns, fg, bg, bold, link));
+            col = col.saturating_add(columns);
+            continue;
+        }
+        let next = text_span(text.clone(), columns, fg, bg, bold, link);
+
+        match current.as_mut() {
+            Some(span) if can_merge(span, &next) => {
+                span.text.push_str(&next.text);
+                span.columns = span.columns.saturating_add(next.columns);
+                span.cluster_bytes.extend_from_slice(&next.cluster_bytes);
+                span.cluster_cols.extend_from_slice(&next.cluster_cols);
+            }
+            Some(_) => {
+                flush_span(&mut spans, &mut current);
+                current = Some(next);
+            }
+            None => current = Some(next),
+        }
+        col = col.saturating_add(columns);
+    }
+
+    flush_span(&mut spans, &mut current);
+    Ok(FrameRow {
+        spans,
+        wrapped,
+        selected: selected_range.is_some(),
     })
 }
 
@@ -374,11 +415,7 @@ fn cursor_cover(frame: &Frame) -> Option<(u16, u16, u16)> {
     Some((cursor.x, cursor.y, 1))
 }
 
-fn hyperlink_uri(terminal: &Terminal, col: u16, row: u32, cell: &ghostty_vt::render::CellIteration<'_>) -> Option<String> {
-    let raw = cell.raw_cell().ok()?;
-    if !raw.has_hyperlink().ok()? {
-        return None;
-    }
+fn hyperlink_uri(terminal: &Terminal, col: u16, row: u32) -> Option<String> {
     let grid_ref = terminal
         .grid_ref(TermPoint::Viewport(PointCoordinate { x: col, y: row }))
         .ok()?;
@@ -553,7 +590,7 @@ fn coalesce_ranges(cells: &[(usize, u16)]) -> Vec<LinkRange> {
     ranges
 }
 
-fn wrapped_range(rows: &[FrameRow], row: usize) -> (usize, usize) {
+fn wrapped_range(rows: &[Arc<FrameRow>], row: usize) -> (usize, usize) {
     let mut start = row;
     while start > 0 && rows[start - 1].wrapped {
         start -= 1;
@@ -1043,7 +1080,7 @@ fn paint_shaped_run(
         Some(width / force_cells as f32)
     };
     let line = window.text_system().shape_line(
-        SharedString::from(text.to_string()),
+        SharedString::from(text),
         font_size,
         &[TextRun {
             len: text.len(),
@@ -1070,13 +1107,26 @@ fn paint_shaped_run(
 
 pub fn terminal_font(cx: &gpui::App) -> Font {
     let family = crate::config::font_family(cx);
-    Font {
-        family: family.clone(),
-        features: terminal_font_features(),
-        fallbacks: terminal_font_fallbacks(family.as_ref()),
-        weight: FontWeight::NORMAL,
-        style: FontStyle::Normal,
+    thread_local! {
+        static CACHED: RefCell<Option<(SharedString, Font)>> = const { RefCell::new(None) };
     }
+    CACHED.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        if let Some((cached_family, font)) = slot.as_ref() {
+            if *cached_family == family {
+                return font.clone();
+            }
+        }
+        let font = Font {
+            family: family.clone(),
+            features: terminal_font_features(),
+            fallbacks: terminal_font_fallbacks(family.as_ref()),
+            weight: FontWeight::NORMAL,
+            style: FontStyle::Normal,
+        };
+        *slot = Some((family, font.clone()));
+        font
+    })
 }
 
 /// DirectWrite turns `liga` / `clig` / `calt` on unless they are explicitly
@@ -1210,10 +1260,11 @@ mod tests {
         let frame = Frame {
             background: rgb_black(),
             _foreground: rgb_black(),
-            rows: vec![FrameRow {
+            rows: vec![Arc::new(FrameRow {
                 spans: vec![test_span("a", 1), test_span("📦", 2), test_span("b", 1)],
                 wrapped: false,
-            }],
+                selected: false,
+            })],
             cursor: Some(CursorCell { x: 2, y: 0 }),
             has_selection: false,
             scrollbar: Scrollbar::default(),

@@ -80,7 +80,8 @@ enum Command {
 }
 
 enum Event {
-    Frame(Frame),
+    Ready { pid: Option<u32> },
+    Frame(Arc<Frame>),
     Title(String),
     Pwd(crate::cwd::TerminalCwd),
     Exited,
@@ -120,7 +121,7 @@ pub struct Session {
     pid: Option<u32>,
     focus: FocusHandle,
     commands: flume::Sender<Command>,
-    frame: Frame,
+    frame: Arc<Frame>,
     last_grid: (u16, u16),
     cell_size: gpui::Point<Pixels>,
     content_bounds: Option<Bounds<Pixels>>,
@@ -130,7 +131,9 @@ pub struct Session {
     hovered_link: Option<LinkHit>,
     link_menu: Option<LinkMenu>,
     cursor_on: bool,
-    blink_gen: u64,
+    blink_loop: bool,
+    blink_paused: bool,
+    last_input_at: Instant,
     scrollbar_drag: Option<ScrollbarDrag>,
 }
 
@@ -151,50 +154,54 @@ impl Session {
     pub fn spawn(index: usize, window: &mut Window, cx: &mut Context<Self>, restore: TabRestore) -> Self {
         let (command_tx, command_rx) = flume::unbounded();
         let (event_tx, event_rx) = flume::unbounded();
-        let (pty_tx, pty_rx) = flume::unbounded();
 
         let cell = frame::measure_cell(window, cx);
         let cols = 80;
         let rows = 24;
         let used = restore.marks_used();
         let spawn = crate::cwd::usable_cwd(restore.cwd.as_deref());
-        let pty = pty::spawn_shell(
-            cols,
-            rows,
-            f32::from(cell.x) as u32,
-            f32::from(cell.y) as u32,
-            pty_tx,
-            spawn.as_deref(),
-            restore.shell,
-        )
-        .expect("failed to spawn shell");
-        let pid = pty.pid;
+        let scrollback_lines = crate::config::scrollback_lines(cx);
+        let colors = theme::colors(cx);
+        let shell = restore.shell;
+        let snapshot = restore.snapshot;
+        let spawn_cwd = spawn.clone();
+        let command_tx_thread = command_tx.clone();
+        let event_tx_thread = event_tx.clone();
 
-        let command_tx_pty = command_tx.clone();
-        let event_tx_exit = event_tx.clone();
         thread::Builder::new()
-            .name("pty-forward".into())
+            .name("libghostty".into())
             .spawn(move || {
-                while let Ok(bytes) = pty_rx.recv() {
-                    if command_tx_pty.send(Command::PtyBytes(bytes)).is_err() {
-                        break;
+                let event_tx_exit = event_tx_thread.clone();
+                let pty = match pty::spawn_shell(
+                    cols,
+                    rows,
+                    f32::from(cell.x) as u32,
+                    f32::from(cell.y) as u32,
+                    {
+                        let tx = command_tx_thread;
+                        move |bytes| tx.send(Command::PtyBytes(bytes)).is_ok()
+                    },
+                    move || {
+                        let _ = event_tx_exit.send(Event::Exited);
+                    },
+                    spawn_cwd.as_deref(),
+                    shell,
+                ) {
+                    Ok(pty) => pty,
+                    Err(error) => {
+                        eprintln!("failed to spawn shell: {error}");
+                        let _ = event_tx_thread.send(Event::Exited);
+                        return;
                     }
+                };
+                let _ = event_tx_thread.send(Event::Ready { pid: pty.pid });
+                if let Err(error) =
+                    run_emulator(pty, command_rx, event_tx_thread, cols, rows, cell, scrollback_lines, colors, snapshot)
+                {
+                    eprintln!("terminal thread exited: {error}");
                 }
-                let _ = event_tx_exit.send(Event::Exited);
             })
-            .expect("failed to spawn pty forwarder");
-
-        start_emulator(
-            pty,
-            command_rx,
-            event_tx,
-            cols,
-            rows,
-            cell,
-            crate::config::scrollback_lines(cx),
-            theme::colors(cx),
-            restore.snapshot,
-        );
+            .expect("failed to start libghostty thread");
 
         let focus = cx.focus_handle().tab_stop(false);
         focus.focus(window, cx);
@@ -204,38 +211,24 @@ impl Session {
         cx.defer_in(window, |this, _, cx| this.restart_cursor_blink(cx));
 
         cx.spawn(async move |this, cx| {
-            while let Ok(event) = event_rx.recv_async().await {
-                if this
-                    .update(cx, |this, cx| {
-                        match event {
-                            Event::Frame(frame) => {
-                                this.frame = frame;
-                                this.cursor_on = true;
-                                this.recompute_hovered_link();
+            loop {
+                let events = {
+                    let event_rx = event_rx.clone();
+                    cx.background_executor()
+                        .spawn(async move {
+                            let first = event_rx.recv_async().await?;
+                            let mut events = vec![first];
+                            while let Ok(more) = event_rx.try_recv() {
+                                events.push(more);
                             }
-                            Event::Title(title) if !title.is_empty() => {
-                                this.title = if this.exited { format!("{title} (exited)") } else { title };
-                                cx.emit(SessionEvent::TitleChanged);
-                                return;
-                            }
-                            Event::Title(_) => return,
-                            Event::Pwd(cwd) => {
-                                this.remember_local_cwd();
-                                if this.cwd.as_ref() != Some(&cwd) {
-                                    this.cwd = Some(cwd);
-                                    cx.emit(SessionEvent::CwdChanged);
-                                }
-                                return;
-                            }
-                            Event::Exited => {
-                                this.mark_exited(cx);
-                                cx.emit(SessionEvent::Exited);
-                            }
-                        }
-                        cx.notify();
-                    })
-                    .is_err()
-                {
+                            Ok::<Vec<Event>, flume::RecvError>(events)
+                        })
+                        .await
+                };
+                let Ok(events) = events else {
+                    break;
+                };
+                if this.update(cx, |this, cx| this.apply_terminal_events(events, cx)).is_err() {
                     break;
                 }
             }
@@ -248,10 +241,10 @@ impl Session {
             local_cwd: spawn,
             used,
             exited: false,
-            pid,
+            pid: None,
             focus,
             commands: command_tx,
-            frame: empty_frame(theme::colors(cx)),
+            frame: Arc::new(empty_frame(theme::colors(cx))),
             last_grid: (0, 0),
             cell_size: cell,
             content_bounds: None,
@@ -261,7 +254,9 @@ impl Session {
             hovered_link: None,
             link_menu: None,
             cursor_on: true,
-            blink_gen: 0,
+            blink_loop: false,
+            blink_paused: false,
+            last_input_at: Instant::now(),
             scrollbar_drag: None,
         }
     }
@@ -271,17 +266,35 @@ impl Session {
     }
 
     fn restart_cursor_blink(&mut self, cx: &mut Context<Self>) {
-        self.blink_gen = self.blink_gen.wrapping_add(1);
+        self.last_input_at = Instant::now();
+        self.blink_paused = false;
+        let already_visible = self.cursor_on;
         self.cursor_on = true;
-        let generation = self.blink_gen;
-        cx.notify();
+        if !already_visible {
+            cx.notify();
+        }
+        if self.blink_loop {
+            return;
+        }
+        self.blink_loop = true;
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(CURSOR_BLINK).await;
                 let keep = this
                     .update(cx, |this, cx| {
-                        if this.blink_gen != generation || this.exited {
+                        if this.exited {
+                            this.blink_loop = false;
                             return false;
+                        }
+                        if this.blink_paused {
+                            return true;
+                        }
+                        if this.last_input_at.elapsed() < CURSOR_BLINK {
+                            if !this.cursor_on {
+                                this.cursor_on = true;
+                                cx.notify();
+                            }
+                            return true;
                         }
                         this.cursor_on = !this.cursor_on;
                         cx.notify();
@@ -297,9 +310,51 @@ impl Session {
     }
 
     fn stop_cursor_blink(&mut self, cx: &mut Context<Self>) {
-        self.blink_gen = self.blink_gen.wrapping_add(1);
+        self.blink_paused = true;
         self.cursor_on = true;
         cx.notify();
+    }
+
+    fn apply_terminal_events(&mut self, events: Vec<Event>, cx: &mut Context<Self>) {
+        let mut frame = None;
+        let mut notify = false;
+        for event in events {
+            match event {
+                Event::Ready { pid } => {
+                    self.pid = pid;
+                    notify = true;
+                }
+                Event::Frame(next) => {
+                    frame = Some(next);
+                }
+                Event::Title(title) if !title.is_empty() => {
+                    self.title = if self.exited { format!("{title} (exited)") } else { title };
+                    cx.emit(SessionEvent::TitleChanged);
+                }
+                Event::Title(_) => {}
+                Event::Pwd(cwd) => {
+                    self.remember_local_cwd();
+                    if self.cwd.as_ref() != Some(&cwd) {
+                        self.cwd = Some(cwd);
+                        cx.emit(SessionEvent::CwdChanged);
+                    }
+                }
+                Event::Exited => {
+                    self.mark_exited(cx);
+                    cx.emit(SessionEvent::Exited);
+                    notify = true;
+                }
+            }
+        }
+        if let Some(frame) = frame {
+            self.frame = frame;
+            self.cursor_on = true;
+            self.recompute_hovered_link();
+            notify = true;
+        }
+        if notify {
+            cx.notify();
+        }
     }
 
     pub fn has_selection(&self) -> bool {
@@ -787,14 +842,9 @@ impl EventEmitter<SessionEvent> for Session {}
 
 impl Render for Session {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let frame = self.frame.clone();
-        let hovered = self.hovered_link.clone();
         let link_menu = self.link_menu.clone();
         let entity = cx.entity();
         let colors = theme::colors(cx);
-        let focus = self.focus.clone();
-        let cursor_on = self.cursor_on;
-        let cell = self.cell_size;
 
         div()
             .id(("terminal", cx.entity_id().as_u64() as usize))
@@ -854,17 +904,19 @@ impl Render for Session {
                         }
                     },
                     move |bounds, _, window, cx| {
-                        frame::paint(
-                            &frame,
-                            bounds,
-                            cell,
-                            &frame::terminal_font(cx),
-                            px(crate::config::font_size(cx)),
-                            hovered.as_ref(),
-                            focus.is_focused(window) && cursor_on,
-                            window,
-                            cx,
-                        );
+                        entity.update(cx, |this, cx| {
+                            frame::paint(
+                                &this.frame,
+                                bounds,
+                                this.cell_size,
+                                &frame::terminal_font(cx),
+                                px(crate::config::font_size(cx)),
+                                this.hovered_link.as_ref(),
+                                this.focus.is_focused(window) && this.cursor_on,
+                                window,
+                                cx,
+                            );
+                        });
                     },
                 )
                 .size_full(),
@@ -1077,27 +1129,6 @@ fn terminal_cwd(terminal: &Terminal, pid: Option<u32>) -> Option<crate::cwd::Ter
     pid.and_then(crate::cwd::process_cwd).map(crate::cwd::TerminalCwd::local)
 }
 
-fn start_emulator(
-    pty: PtyIo,
-    commands: flume::Receiver<Command>,
-    events: flume::Sender<Event>,
-    cols: u16,
-    rows: u16,
-    cell: gpui::Point<Pixels>,
-    scrollback_lines: u32,
-    colors: theme::Colors,
-    snapshot: Option<Vec<u8>>,
-) {
-    thread::Builder::new()
-        .name("libghostty".into())
-        .spawn(move || {
-            if let Err(error) = run_emulator(pty, commands, events, cols, rows, cell, scrollback_lines, colors, snapshot) {
-                eprintln!("terminal thread exited: {error}");
-            }
-        })
-        .expect("failed to start libghostty thread");
-}
-
 fn run_emulator(
     pty: PtyIo,
     commands: flume::Receiver<Command>,
@@ -1170,114 +1201,135 @@ fn run_emulator(
     let started = Instant::now();
     let mut last_title = String::new();
     let mut last_cwd: Option<crate::cwd::TerminalCwd> = None;
-    let mut encoded = Vec::new();
+    let mut encoded = Vec::with_capacity(32);
     let mut painted_selection = false;
+    let mut last_frame: Option<Arc<Frame>> = None;
 
-    while let Ok(command) = commands.recv() {
+    while let Ok(mut command) = commands.recv() {
         let mut refresh_cwd = false;
-        let mut needs_frame = true;
-        match command {
-            Command::PtyBytes(bytes) => {
-                terminal.vt_write(&bytes);
-                refresh_cwd = true;
-            }
-            Command::Key(input) => {
-                needs_frame = painted_selection;
-                if painted_selection {
-                    let _ = terminal.set_selection(None);
-                    painted_selection = false;
+        let mut needs_frame = false;
+        loop {
+            match command {
+                Command::PtyBytes(bytes) => {
+                    terminal.vt_write(&bytes);
+                    refresh_cwd = true;
+                    needs_frame = true;
                 }
-                encoded.clear();
-                if let Some(raw) = input.raw.as_deref() {
-                    encoded.extend_from_slice(raw);
-                } else {
-                    key_event
-                        .set_action(key::Action::Press)
-                        .set_key(input.key)
-                        .set_mods(input.mods)
-                        .set_consumed_mods(input.consumed)
-                        .set_unshifted_codepoint(input.unshifted)
-                        .set_utf8(input.utf8.clone());
-                    key_encoder
-                        .set_options_from_terminal(&terminal)
-                        .encode_to_vec(&key_event, &mut encoded)?;
-                    if encoded.is_empty() {
-                        if let Some(text) = input.utf8.as_deref() {
-                            encoded.extend_from_slice(text.as_bytes());
+                Command::Key(input) => {
+                    needs_frame |= painted_selection;
+                    if painted_selection {
+                        let _ = terminal.set_selection(None);
+                        painted_selection = false;
+                    }
+                    encoded.clear();
+                    if let Some(raw) = input.raw.as_deref() {
+                        encoded.extend_from_slice(raw);
+                    } else {
+                        key_event
+                            .set_action(key::Action::Press)
+                            .set_key(input.key)
+                            .set_mods(input.mods)
+                            .set_consumed_mods(input.consumed)
+                            .set_unshifted_codepoint(input.unshifted)
+                            .set_utf8(input.utf8.clone());
+                        key_encoder
+                            .set_options_from_terminal(&terminal)
+                            .encode_to_vec(&key_event, &mut encoded)?;
+                        if encoded.is_empty() {
+                            if let Some(text) = input.utf8.as_deref() {
+                                encoded.extend_from_slice(text.as_bytes());
+                            }
                         }
                     }
+                    if !encoded.is_empty() {
+                        pty::write_pty(&pty.writer, &encoded);
+                    }
                 }
-                pty::write_pty(&pty.writer, &encoded);
-            }
-            Command::Resize {
-                cols,
-                rows,
-                cell_width,
-                cell_height,
-            } => {
-                if let Ok(mut size) = grid.lock() {
-                    size.columns = cols;
-                    size.rows = rows;
-                    size.cell_width = cell_width;
-                    size.cell_height = cell_height;
+                Command::Resize {
+                    cols,
+                    rows,
+                    cell_width,
+                    cell_height,
+                } => {
+                    if let Ok(mut size) = grid.lock() {
+                        size.columns = cols;
+                        size.rows = rows;
+                        size.cell_width = cell_width;
+                        size.cell_height = cell_height;
+                    }
+                    terminal.resize(cols, rows, cell_width, cell_height)?;
+                    pty::resize_pty(&pty.master, cols, rows, cell_width, cell_height);
+                    needs_frame = true;
                 }
-                terminal.resize(cols, rows, cell_width, cell_height)?;
-                pty::resize_pty(&pty.master, cols, rows, cell_width, cell_height);
-            }
-            Command::Scroll(delta) => {
-                terminal.scroll_viewport(ScrollViewport::Delta(delta));
-            }
-            Command::ScrollTo(row) => {
-                terminal.scroll_viewport(ScrollViewport::Row(row as usize));
-            }
-            Command::SelectPress(pointer) => {
-                apply_select_press(&mut terminal, &mut gesture, &mut press_event, pointer, started.elapsed())?;
-            }
-            Command::SelectDrag { pointer, rectangle } => {
-                apply_select_drag(&mut terminal, &mut gesture, &mut drag_event, pointer, rectangle)?;
-            }
-            Command::SelectRelease(pointer) => {
-                apply_select_release(&mut terminal, &mut gesture, &mut release_event, pointer)?;
-            }
-            Command::Copy(reply) => {
-                let text = selection_text(&terminal);
-                let _ = reply.send(text);
-            }
-            Command::SelectAll => {
-                gesture.reset(&terminal);
-                if let Some(selection) = terminal.select_all()? {
-                    terminal.set_selection(Some(&selection))?;
+                Command::Scroll(delta) => {
+                    terminal.scroll_viewport(ScrollViewport::Delta(delta));
+                    needs_frame = true;
+                }
+                Command::ScrollTo(row) => {
+                    terminal.scroll_viewport(ScrollViewport::Row(row as usize));
+                    needs_frame = true;
+                }
+                Command::SelectPress(pointer) => {
+                    apply_select_press(&mut terminal, &mut gesture, &mut press_event, pointer, started.elapsed())?;
+                    needs_frame = true;
+                }
+                Command::SelectDrag { pointer, rectangle } => {
+                    apply_select_drag(&mut terminal, &mut gesture, &mut drag_event, pointer, rectangle)?;
+                    needs_frame = true;
+                }
+                Command::SelectRelease(pointer) => {
+                    apply_select_release(&mut terminal, &mut gesture, &mut release_event, pointer)?;
+                    needs_frame = true;
+                }
+                Command::Copy(reply) => {
+                    let text = selection_text(&terminal);
+                    let _ = reply.send(text);
+                }
+                Command::SelectAll => {
+                    gesture.reset(&terminal);
+                    if let Some(selection) = terminal.select_all()? {
+                        terminal.set_selection(Some(&selection))?;
+                    }
+                    needs_frame = true;
+                }
+                Command::Paste(text) => {
+                    gesture.reset(&terminal);
+                    let _ = terminal.set_selection(None);
+                    write_paste(&pty, &terminal, text);
+                    needs_frame = true;
+                }
+                Command::ClearScreen => {
+                    gesture.reset(&terminal);
+                    let _ = terminal.set_selection(None);
+                    terminal.scroll_viewport(ScrollViewport::Bottom);
+                    // CSI 3J drops xterm scrollback; CSI H/2J clears the active
+                    // display. Form feed asks the shell (or vim) to redraw.
+                    terminal.vt_write(b"\x1b[3J\x1b[H\x1b[2J");
+                    pty::write_pty(&pty.writer, b"\x0c");
+                    needs_frame = true;
+                }
+                Command::SetScrollback(lines) => {
+                    terminal.set_scrollback_max_lines(Some(lines as usize))?;
+                    needs_frame = true;
+                }
+                Command::SetTheme(colors) => {
+                    apply_terminal_theme(&mut terminal, colors)?;
+                    needs_frame = true;
+                }
+                Command::SaveState { path, done } => {
+                    if let Ok(Some(bytes)) = terminal.encode_snapshot_alloc(None) {
+                        crate::config::write_tab_snapshot(&path, &bytes);
+                    }
+                    refresh_cwd = true;
+                    if let Some(done) = done {
+                        let _ = done.send(());
+                    }
                 }
             }
-            Command::Paste(text) => {
-                gesture.reset(&terminal);
-                let _ = terminal.set_selection(None);
-                write_paste(&pty, &terminal, text);
-            }
-            Command::ClearScreen => {
-                gesture.reset(&terminal);
-                let _ = terminal.set_selection(None);
-                terminal.scroll_viewport(ScrollViewport::Bottom);
-                // CSI 3J drops xterm scrollback; CSI H/2J clears the active
-                // display. Form feed asks the shell (or vim) to redraw.
-                terminal.vt_write(b"\x1b[3J\x1b[H\x1b[2J");
-                pty::write_pty(&pty.writer, b"\x0c");
-            }
-            Command::SetScrollback(lines) => {
-                terminal.set_scrollback_max_lines(Some(lines as usize))?;
-            }
-            Command::SetTheme(colors) => {
-                apply_terminal_theme(&mut terminal, colors)?;
-            }
-            Command::SaveState { path, done } => {
-                if let Ok(Some(bytes)) = terminal.encode_snapshot_alloc(None) {
-                    crate::config::write_tab_snapshot(&path, &bytes);
-                }
-                refresh_cwd = true;
-                needs_frame = false;
-                if let Some(done) = done {
-                    let _ = done.send(());
-                }
+
+            match commands.try_recv() {
+                Ok(next) => command = next,
+                Err(_) => break,
             }
         }
 
@@ -1306,13 +1358,16 @@ fn run_emulator(
             continue;
         }
 
-        match frame::capture(&terminal, &mut render_state, &mut row_it, &mut cell_it) {
-            Ok(frame) => {
+        match frame::capture(&terminal, &mut render_state, &mut row_it, &mut cell_it, last_frame.as_deref()) {
+            Ok(Some(frame)) => {
                 painted_selection = frame.has_selection;
+                let frame = Arc::new(frame);
+                last_frame = Some(Arc::clone(&frame));
                 if events.send(Event::Frame(frame)).is_err() {
                     break;
                 }
             }
+            Ok(None) => {}
             Err(error) => eprintln!("failed to capture terminal frame: {error}"),
         }
     }

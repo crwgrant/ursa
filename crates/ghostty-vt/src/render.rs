@@ -2,7 +2,7 @@ use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 
 use crate::{
-    error::{Result, from_result},
+    error::{Result, from_optional_result, from_result},
     ffi,
     screen::{Cell, Row},
     style::{RgbColor, Style},
@@ -23,6 +23,10 @@ impl RenderState {
     pub fn update<'a>(&'a mut self, terminal: &Terminal) -> Result<Snapshot<'a>> {
         from_result(unsafe { ffi::ghostty_render_state_update(self.raw, terminal.as_raw()) })?;
         Ok(Snapshot { state: self })
+    }
+
+    pub fn clean(&mut self) {
+        let _ = unsafe { ffi::ghostty_render_state_clean(self.raw) };
     }
 
     fn get<T>(&self, tag: i32) -> Result<T> {
@@ -54,9 +58,24 @@ pub struct CursorViewport {
     pub y: u16,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dirty {
+    False,
+    Partial,
+    Full,
+}
+
 impl Snapshot<'_> {
     pub fn rows(&self) -> Result<u16> {
         self.state.get(ffi::RENDER_ROWS)
+    }
+
+    pub fn dirty(&self) -> Result<Dirty> {
+        Ok(match self.state.get::<i32>(ffi::RENDER_DIRTY)? {
+            0 => Dirty::False,
+            1 => Dirty::Partial,
+            _ => Dirty::Full,
+        })
     }
 
     pub fn cursor_visible(&self) -> Result<bool> {
@@ -125,6 +144,23 @@ impl RowIteration<'_> {
         } else {
             None
         }
+    }
+
+    pub fn next_dirty(&mut self) -> Option<u16> {
+        let mut y = 0u16;
+        if unsafe { ffi::ghostty_render_state_row_iterator_next_dirty(self.iter.raw, &mut y) } {
+            Some(y)
+        } else {
+            None
+        }
+    }
+
+    pub fn selection(&self) -> Result<Option<(u16, u16)>> {
+        let mut value = ffi::sized(ffi::RenderStateRowSelection::default());
+        let code = unsafe {
+            ffi::ghostty_render_state_row_get(self.iter.raw, ffi::RENDER_ROW_SELECTION, core::ptr::from_mut(&mut value).cast())
+        };
+        Ok(from_optional_result(code, value)?.map(|range| (range.start_x, range.end_x)))
     }
 
     pub fn raw_row(&self) -> Result<Row> {
