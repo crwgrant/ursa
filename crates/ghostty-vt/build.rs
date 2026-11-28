@@ -40,11 +40,7 @@ fn static_lib_filename(os: &str, _env_abi: &str) -> &'static str {
 }
 
 fn static_lib_link_name(os: &str) -> &'static str {
-    if os == "windows" {
-        "ghostty-vt-static"
-    } else {
-        "ghostty-vt"
-    }
+    if os == "windows" { "ghostty-vt-static" } else { "ghostty-vt" }
 }
 
 fn emit_system_libs(os: &str, env_abi: &str) {
