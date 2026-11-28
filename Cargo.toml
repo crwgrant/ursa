@@ -1,3 +1,7 @@
+[workspace]
+members = ["crates/ghostty-vt"]
+resolver = "2"
+
 [package]
 name = "rust-libghostty-terminal"
 version = "0.4.2"
