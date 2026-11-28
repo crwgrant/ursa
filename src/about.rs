@@ -1,6 +1,13 @@
 use std::sync::{Arc, OnceLock};
 
-use gpui::component::{ActiveTheme as _, h_flex, label::Label, link::Link, v_flex};
+use gpui::component::{
+    ActiveTheme as _,
+    button::{Button, ButtonVariants as _},
+    h_flex,
+    label::Label,
+    link::Link,
+    v_flex,
+};
 use gpui::{
     App, Bounds, Context, DisplayId, FocusHandle, Global, Image, ImageFormat, IntoElement, KeyDownEvent, ObjectFit, Render,
     TitlebarOptions, Window, WindowBounds, WindowOptions, img, prelude::*, px, size,
@@ -73,7 +80,7 @@ pub fn open(cx: &mut App) {
 }
 
 fn window_options(cx: &App, display_id: Option<DisplayId>) -> WindowOptions {
-    let bounds = Bounds::centered(display_id, size(px(400.0), px(460.0)), cx);
+    let bounds = Bounds::centered(display_id, size(px(400.0), px(500.0)), cx);
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(TitlebarOptions {
@@ -135,6 +142,12 @@ impl Render for AboutPage {
             .child(Label::new(APP_NAME).text_xl())
             .child(Label::new(TAGLINE).text_sm().text_color(theme.muted_foreground))
             .child(Label::new(format!("Version {VERSION}")).text_sm())
+            .child(
+                Button::new("check-updates")
+                    .secondary()
+                    .label("Check for Updates…")
+                    .on_click(|_, _, cx| crate::update::check(cx)),
+            )
             .child(Link::new("github-link").href(GITHUB_URL).child(github_label()))
             .child(
                 v_flex()

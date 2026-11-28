@@ -1,8 +1,8 @@
 use gpui::{Menu, MenuItem};
 
 use crate::{
-    ActivateSession, ActivateTab, ClearScreen, CloseSession, CloseTab, Copy, FocusNextPane, FocusPrevPane, NewSession, NewTab,
-    NewWindow, OpenAbout, OpenSettings, Paste, Quit, SelectAll, SplitDown, SplitRight,
+    ActivateSession, ActivateTab, CheckForUpdates, ClearScreen, CloseSession, CloseTab, Copy, FocusNextPane, FocusPrevPane,
+    NewSession, NewTab, NewWindow, OpenAbout, OpenSettings, Paste, Quit, SelectAll, SplitDown, SplitRight,
 };
 
 pub fn native_menus(sessions_enabled: bool) -> Vec<Menu> {
@@ -11,6 +11,7 @@ pub fn native_menus(sessions_enabled: bool) -> Vec<Menu> {
             name: "Ursa".into(),
             items: vec![
                 MenuItem::action("About Ursa", OpenAbout),
+                MenuItem::action("Check for Updates…", CheckForUpdates),
                 MenuItem::separator(),
                 MenuItem::action("Settings…", OpenSettings),
                 MenuItem::separator(),
@@ -130,6 +131,7 @@ mod tests {
         let menus = labels(true);
         assert_eq!(menus[0].0, "Ursa");
         assert!(menus[0].1.contains(&"About Ursa".to_string()));
+        assert!(menus[0].1.contains(&"Check for Updates…".to_string()));
         assert!(menus[0].1.contains(&"Settings…".to_string()));
         assert!(menus[0].1.contains(&"Quit Ursa".to_string()));
         assert_eq!(menus[1].0, "File");
