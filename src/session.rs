@@ -273,14 +273,14 @@ impl Session {
     fn restart_cursor_blink(&mut self, cx: &mut Context<Self>) {
         self.blink_gen = self.blink_gen.wrapping_add(1);
         self.cursor_on = true;
-        let gen = self.blink_gen;
+        let generation = self.blink_gen;
         cx.notify();
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(CURSOR_BLINK).await;
                 let keep = this
                     .update(cx, |this, cx| {
-                        if this.blink_gen != gen || this.exited {
+                        if this.blink_gen != generation || this.exited {
                             return false;
                         }
                         this.cursor_on = !this.cursor_on;
@@ -878,7 +878,7 @@ impl Render for Session {
 }
 
 impl Session {
-    fn scrollbar_overlay(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+    fn scrollbar_overlay(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let bounds = self.content_bounds?;
         let scroll = self.scrollbar_state();
         if !scroll.overflow() {
@@ -938,7 +938,7 @@ impl Session {
     }
 }
 
-fn link_context_menu(menu: LinkMenu, cx: &mut Context<Session>) -> impl IntoElement {
+fn link_context_menu(menu: LinkMenu, cx: &mut Context<Session>) -> impl IntoElement + use<> {
     div()
         .absolute()
         .top_0()

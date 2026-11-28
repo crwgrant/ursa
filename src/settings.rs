@@ -105,7 +105,7 @@ impl Render for SettingsPage {
     }
 }
 
-fn settings_view(cx: &App) -> impl IntoElement {
+fn settings_view(cx: &App) -> impl IntoElement + use<> {
     Settings::new("ursa-settings")
         .sidebar_width(px(168.0))
         .page(appearance_page(cx))
