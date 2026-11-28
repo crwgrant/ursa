@@ -2105,7 +2105,7 @@ pub(crate) fn quit_if_last_window(cx: &mut App) {
     }
 }
 
-fn save_workspace_windows(cx: &mut App) {
+pub(crate) fn save_workspace_windows(cx: &mut App) {
     for_each_workspace(cx, |workspace, window, cx| {
         workspace.persist_layout_and_flush(cx);
         config::save_window_state(window, cx);

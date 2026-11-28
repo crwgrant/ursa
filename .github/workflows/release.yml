@@ -25,10 +25,13 @@ jobs:
         include:
           - name: macOS
             os: macos-15
+            formats: app,dmg
           - name: Windows
             os: windows-latest
+            formats: nsis
           - name: Linux
             os: ubuntu-22.04
+            formats: deb,appimage
     defaults:
       run:
         shell: bash
@@ -72,22 +75,39 @@ jobs:
         with:
           tool: cargo-packager
 
+      - name: Require updater signing secrets
+        env:
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY: ${{ secrets.CARGO_PACKAGER_SIGN_PRIVATE_KEY }}
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD: ${{ secrets.CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if [ -z "$CARGO_PACKAGER_SIGN_PRIVATE_KEY" ] || [ -z "$CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD" ]; then
+            echo "Add CARGO_PACKAGER_SIGN_PRIVATE_KEY and CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD repository secrets."
+            exit 1
+          fi
+
       - name: Package
         env:
           NO_STRIP: "true"
-        run: cargo packager --release
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY: ${{ secrets.CARGO_PACKAGER_SIGN_PRIVATE_KEY }}
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD: ${{ secrets.CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD }}
+        run: cargo packager --release --formats ${{ matrix.formats }}
 
       - name: Collect packages
         run: |
           mkdir -p dist
           shopt -s nullglob
           copied=0
-          for file in target/release/*.dmg target/release/*.deb target/release/*.AppImage target/release/*setup.exe; do
+          signed=0
+          for file in target/release/*.dmg target/release/*.deb target/release/*.AppImage target/release/*setup.exe target/release/*.app.tar.gz target/release/*.sig; do
             cp -v "$file" dist/
             copied=1
+            case "$file" in
+              *.sig) signed=1 ;;
+            esac
           done
           ls -la dist
           test "$copied" -eq 1
+          test "$signed" -eq 1
 
       - uses: actions/upload-artifact@v4
         with:
@@ -100,10 +120,23 @@ jobs:
     needs: package
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+
       - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
+
+      - name: Write latest.json
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_BODY: ${{ github.event.release.body }}
+          RELEASE_PUBLISHED: ${{ github.event.release.published_at }}
+        run: |
+          python3 packaging/latest_json.py dist latest.json \
+            --tag "$RELEASE_TAG" \
+            --repo "${{ github.repository }}"
+          cp latest.json dist/latest.json
 
       - name: Upload assets to the GitHub Release
         env:

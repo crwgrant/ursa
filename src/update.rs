@@ -1,8 +1,11 @@
 use std::cmp::Ordering;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use cargo_packager_updater::semver::Version;
 use gpui::component::{
-    ActiveTheme as _,
+    ActiveTheme as _, Disableable as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     label::Label,
@@ -20,6 +23,11 @@ const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 const NOTES_LINES: usize = 12;
+const UPDATER_ENDPOINT: &str = "https://github.com/crwgrant/ursa/releases/latest/download/latest.json";
+const UPDATER_PUBKEY: &str = concat!(
+    "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEU3NzA3ODAyMzE3MzVGQkYK",
+    "UldTL1gzTXhBbmh3NXdVVDMrMGJ4UkxuZDJ3bWdrRVUzQTdHZnlQRGtSODRBYUZ3aHJsOTMxdWsK",
+);
 
 #[derive(Default)]
 struct UpdateUi {
@@ -38,9 +46,18 @@ pub struct Release {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CheckOutcome {
-    UpToDate { current: String },
-    Available { current: String, release: Release },
-    Ahead { current: String, latest: String },
+    UpToDate {
+        current: String,
+    },
+    Available {
+        current: String,
+        release: Release,
+        installable: bool,
+    },
+    Ahead {
+        current: String,
+        latest: String,
+    },
 }
 
 #[derive(Deserialize)]
@@ -48,6 +65,12 @@ struct GithubRelease {
     tag_name: String,
     html_url: String,
     body: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct LatestManifest {
+    #[serde(default)]
+    platforms: HashMap<String, serde_json::Value>,
 }
 
 pub fn check(cx: &mut App) {
@@ -67,11 +90,12 @@ pub fn check(cx: &mut App) {
             return;
         }
     };
+    let packaged = running_packaged();
 
     cx.spawn(async move |cx| {
         let result = cx
             .background_executor()
-            .spawn(async move { check_latest(&repo, &current) })
+            .spawn(async move { check_latest(&repo, &current, packaged) })
             .await;
         let _ = cx.update(|cx| {
             cx.default_global::<UpdateUi>().in_progress = false;
@@ -82,8 +106,12 @@ pub fn check(cx: &mut App) {
                 Ok(CheckOutcome::Ahead { current, latest }) => {
                     notify::show(cx, format!("Ursa {current} is newer than the latest release ({latest})"));
                 }
-                Ok(CheckOutcome::Available { current, release }) => {
-                    open_available(current, release, cx);
+                Ok(CheckOutcome::Available {
+                    current,
+                    release,
+                    installable,
+                }) => {
+                    open_available(current, release, installable, cx);
                 }
                 Err(error) => notify::show(cx, error),
             }
@@ -92,7 +120,7 @@ pub fn check(cx: &mut App) {
     .detach();
 }
 
-fn open_available(current: String, release: Release, cx: &mut App) {
+fn open_available(current: String, release: Release, installable: bool, cx: &mut App) {
     if let Some(handle) = cx.try_global::<UpdateUi>().and_then(|ui| ui.window) {
         if crate::activate_window(handle, cx) {
             return;
@@ -101,7 +129,7 @@ fn open_available(current: String, release: Release, cx: &mut App) {
 
     let display_id = crate::host_display_id(cx);
     match gpui::open_window(available_window_options(cx, display_id), cx, |window, cx| {
-        cx.new(|cx| UpdatePage::new(current, release, window, cx))
+        cx.new(|cx| UpdatePage::new(current, release, installable, window, cx))
     }) {
         Ok((handle, _)) => {
             crate::on_aux_window_close(handle, cx, |cx| {
@@ -119,24 +147,61 @@ struct UpdatePage {
     focus: FocusHandle,
     current: String,
     release: Release,
+    installable: bool,
+    installing: bool,
 }
 
 impl UpdatePage {
-    fn new(current: String, release: Release, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(current: String, release: Release, installable: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
-        Self { focus, current, release }
+        Self {
+            focus,
+            current,
+            release,
+            installable,
+            installing: false,
+        }
     }
 
     fn handle_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if event.keystroke.key == "escape" {
+        if event.keystroke.key == "escape" && !self.installing {
             window.remove_window();
             cx.stop_propagation();
         }
     }
 
     fn close_window(&mut self, window: &mut Window, _cx: &mut Context<Self>) {
-        window.remove_window();
+        if !self.installing {
+            window.remove_window();
+        }
+    }
+
+    fn start_install(&mut self, cx: &mut Context<Self>) {
+        if self.installing || !self.installable {
+            return;
+        }
+        self.installing = true;
+        cx.notify();
+        crate::save_workspace_windows(cx);
+        notify::show(cx, "Installing update…");
+        cx.spawn(async move |this, cx| {
+            let result = cx.background_executor().spawn(async { install_update() }).await;
+            match result {
+                Ok(()) => {
+                    relaunch_updated_app();
+                    let _ = cx.update(|cx| cx.quit());
+                }
+                Err(error) => {
+                    let _ = this.update(cx, |this, cx| {
+                        this.installing = false;
+                        notify::show(cx, error);
+                        cx.notify();
+                    });
+                }
+            }
+        })
+        .detach();
     }
 }
 
@@ -169,6 +234,8 @@ impl Render for UpdatePage {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let version = display_version(&self.release.tag);
+        let installable = self.installable;
+        let installing = self.installing;
         v_flex()
             .id("update-available")
             .track_focus(&self.focus)
@@ -196,15 +263,27 @@ impl Render for UpdatePage {
                 h_flex()
                     .gap_2()
                     .mt_2()
+                    .when(installable, |row| {
+                        row.child(
+                            Button::new("install-update")
+                                .primary()
+                                .disabled(installing)
+                                .label(if installing { "Installing…" } else { "Install and Restart" })
+                                .on_click(cx.listener(|this, _, _, cx| this.start_install(cx))),
+                        )
+                    })
                     .child(
                         Button::new("open-release")
-                            .primary()
+                            .when(installable, |button| button.secondary())
+                            .when(!installable, |button| button.primary())
+                            .disabled(installing)
                             .label("Open Release")
                             .on_click(move |_, _, cx| cx.open_url(&url)),
                     )
                     .child(
                         Button::new("later")
                             .secondary()
+                            .disabled(installing)
                             .label("Later")
                             .on_click(|_, window, _| window.remove_window()),
                     )
@@ -212,17 +291,18 @@ impl Render for UpdatePage {
     }
 }
 
-fn check_latest(repo: &str, current: &str) -> Result<CheckOutcome, String> {
+fn check_latest(repo: &str, current: &str, packaged: bool) -> Result<CheckOutcome, String> {
     let release = fetch_latest(repo)?;
-    outcome(current, release).ok_or_else(|| "Couldn't compare versions".to_string())
+    let mut checked = outcome(current, release).ok_or_else(|| "Couldn't compare versions".to_string())?;
+    if let CheckOutcome::Available { installable, .. } = &mut checked {
+        *installable = packaged && updater_platform().is_some_and(|platform| latest_json_has_platform(platform));
+    }
+    Ok(checked)
 }
 
 fn fetch_latest(repo: &str) -> Result<Release, String> {
     let url = format!("https://api.github.com/repos/{repo}/releases/latest");
-    let response = ureq::AgentBuilder::new()
-        .timeout(REQUEST_TIMEOUT)
-        .user_agent(&format!("Ursa/{CURRENT_VERSION} (+{REPOSITORY})"))
-        .build()
+    let response = github_agent()
         .get(&url)
         .set("Accept", "application/vnd.github+json")
         .set("X-GitHub-Api-Version", "2022-11-28")
@@ -232,6 +312,13 @@ fn fetch_latest(repo: &str) -> Result<Release, String> {
         .into_json::<GithubRelease>()
         .map_err(|error| format!("Couldn't read GitHub response: {error}"))?;
     Ok(release_from_github(parsed))
+}
+
+fn github_agent() -> ureq::Agent {
+    ureq::AgentBuilder::new()
+        .timeout(REQUEST_TIMEOUT)
+        .user_agent(&format!("Ursa/{CURRENT_VERSION} (+{REPOSITORY})"))
+        .build()
 }
 
 fn github_error(error: ureq::Error) -> String {
@@ -249,6 +336,62 @@ fn release_from_github(release: GithubRelease) -> Release {
         tag: release.tag_name,
         html_url: release.html_url,
     }
+}
+
+fn latest_json_has_platform(platform: &str) -> bool {
+    let response = match github_agent().get(UPDATER_ENDPOINT).call() {
+        Ok(response) => response,
+        Err(_) => return false,
+    };
+    let Ok(manifest) = response.into_json::<LatestManifest>() else {
+        return false;
+    };
+    manifest.platforms.contains_key(platform)
+}
+
+fn updater_config() -> cargo_packager_updater::Config {
+    cargo_packager_updater::Config {
+        endpoints: vec![UPDATER_ENDPOINT.parse().expect("updater endpoint")],
+        pubkey: UPDATER_PUBKEY.into(),
+        ..Default::default()
+    }
+}
+
+fn install_update() -> Result<(), String> {
+    let version = Version::parse(CURRENT_VERSION).map_err(|error| format!("Couldn't parse version: {error}"))?;
+    let updater = cargo_packager_updater::UpdaterBuilder::new(version, updater_config())
+        .timeout(REQUEST_TIMEOUT)
+        .header("User-Agent", format!("Ursa/{CURRENT_VERSION} (+{REPOSITORY})"))
+        .map_err(|error| format!("Couldn't configure updater: {error}"))?
+        .build()
+        .map_err(|error| format!("Couldn't configure updater: {error}"))?;
+    let update = updater
+        .check()
+        .map_err(|error| format!("Couldn't check for update: {error}"))?
+        .ok_or_else(|| "No installable update for this platform".to_string())?;
+    update
+        .download_and_install()
+        .map_err(|error| format!("Couldn't install update: {error}"))
+}
+
+fn relaunch_updated_app() {
+    #[cfg(target_os = "macos")]
+    if let Some(app) = macos_app_bundle() {
+        let _ = std::process::Command::new("open").arg("-n").arg(app).spawn();
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(path) = std::env::var_os("APPIMAGE")
+        .map(PathBuf::from)
+        .or_else(|| std::env::current_exe().ok())
+    {
+        let _ = std::process::Command::new(path).spawn();
+    }
+    std::process::exit(0);
+}
+
+#[cfg(target_os = "macos")]
+fn macos_app_bundle() -> Option<PathBuf> {
+    std::env::current_exe().ok().and_then(|exe| packaged_app_bundle(&exe))
 }
 
 pub fn github_repo(repository: &str) -> Option<&str> {
@@ -297,6 +440,7 @@ pub fn outcome(current: &str, release: Release) -> Option<CheckOutcome> {
         Ordering::Less => CheckOutcome::Available {
             current: current.to_string(),
             release,
+            installable: false,
         },
     })
 }
@@ -326,9 +470,78 @@ fn preview_notes(body: &str) -> String {
     }
 }
 
+fn running_packaged() -> bool {
+    if cfg!(target_os = "linux") {
+        return std::env::var_os("APPIMAGE").is_some_and(|value| !value.is_empty());
+    }
+    std::env::current_exe().ok().is_some_and(|exe| looks_packaged(&exe))
+}
+
+fn looks_packaged(exe: &Path) -> bool {
+    packaged_app_bundle(exe).is_some() || packaged_windows_install(exe)
+}
+
+fn packaged_app_bundle(exe: &Path) -> Option<PathBuf> {
+    exe.ancestors()
+        .find(|path| path.extension().and_then(|ext| ext.to_str()) == Some("app"))
+        .map(Path::to_path_buf)
+}
+
+fn packaged_windows_install(exe: &Path) -> bool {
+    let Some(parent) = exe.parent() else {
+        return false;
+    };
+    if parent.components().any(|component| component.as_os_str() == "target") {
+        return false;
+    }
+    parent.join("ghostty-vt.dll").is_file()
+}
+
+pub fn updater_platform() -> Option<&'static str> {
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    {
+        Some("macos-aarch64")
+    }
+    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+    {
+        Some("macos-x86_64")
+    }
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    {
+        Some("linux-aarch64")
+    }
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    {
+        Some("linux-x86_64")
+    }
+    #[cfg(all(target_os = "windows", target_arch = "aarch64"))]
+    {
+        Some("windows-aarch64")
+    }
+    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+    {
+        Some("windows-x86_64")
+    }
+    #[cfg(not(any(
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(target_os = "macos", target_arch = "x86_64"),
+        all(target_os = "linux", target_arch = "aarch64"),
+        all(target_os = "linux", target_arch = "x86_64"),
+        all(target_os = "windows", target_arch = "aarch64"),
+        all(target_os = "windows", target_arch = "x86_64")
+    )))]
+    {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{CheckOutcome, Release, github_repo, outcome, parse_version, preview_notes, release_from_github};
+    use super::{
+        CheckOutcome, Release, github_repo, looks_packaged, outcome, parse_version, preview_notes, release_from_github,
+        updater_platform,
+    };
+    use std::path::Path;
 
     fn release(tag: &str) -> Release {
         Release {
@@ -358,7 +571,10 @@ mod tests {
     #[test]
     fn outcome_compares_mixed_tag_styles() {
         assert!(matches!(outcome("0.5.0", release("v0.5.0")), Some(CheckOutcome::UpToDate { .. })));
-        assert!(matches!(outcome("0.5.0", release("0.5.1")), Some(CheckOutcome::Available { .. })));
+        assert!(matches!(
+            outcome("0.5.0", release("0.5.1")),
+            Some(CheckOutcome::Available { installable: false, .. })
+        ));
         assert!(matches!(
             outcome("0.6.0", release("0.5.0")),
             Some(CheckOutcome::Ahead { latest, .. }) if latest == "0.5.0"
@@ -384,5 +600,31 @@ mod tests {
         });
         assert_eq!(release.tag, "0.5.1");
         assert_eq!(release.notes, "No release notes.");
+    }
+
+    #[test]
+    fn packaged_detection_accepts_app_bundle_and_rejects_cargo_target() {
+        assert!(looks_packaged(Path::new("/Applications/Ursa.app/Contents/MacOS/Ursa")));
+        assert!(!looks_packaged(Path::new(
+            "/Users/christian/projects/rust-libghostty-terminal/target/release/Ursa"
+        )));
+    }
+
+    #[test]
+    fn updater_platform_matches_this_host() {
+        let platform = updater_platform().expect("supported host");
+        assert!(
+            platform.starts_with("macos-") || platform.starts_with("linux-") || platform.starts_with("windows-"),
+            "{platform}"
+        );
+    }
+
+    #[test]
+    fn latest_json_script_classifies_artifacts() {
+        let status = std::process::Command::new("python3")
+            .args(["packaging/latest_json.py", "--self-test"])
+            .status()
+            .expect("python3");
+        assert!(status.success());
     }
 }

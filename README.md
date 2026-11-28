@@ -20,7 +20,7 @@ A native terminal with a reliable bearing, built in Rust with [GPUI Kit](https:/
 - **⌘K** clears the screen and scrollback; the shell redraws the prompt at the top
 - Settings window (**⌘,** or **Ursa → Settings**) for theme, font family, size, cursor style, scrollback, session restore, and the session sidebar; values are stored in an Ursa-owned config file you can also edit by hand
 - About window (**Ursa → About Ursa**) with the version, app icon, and a link to the GitHub repository
-- **Ursa → Check for Updates…** compares the running version to the latest GitHub Release and opens the release page if a newer one is available
+- **Ursa → Check for Updates…** compares the running version to the latest GitHub Release. Packaged builds can **Install and Restart**; `cargo run` and other unpackaged builds still open the release page
 - **Settings → Session sidebar → Off** hides the sessions list and session shortcuts; only horizontal tabs remain. **Keep sessions** still restores that one session’s tabs and panes
 - **Settings → Sessions → Keep sessions** restores sessions, tabs, split panes, working directories, and on-screen text on reopen, and keeps a tab open if its shell exits. **Close sessions** starts fresh and does not save previous sessions
 - New window with **⌘N** or **File → New Window**; closing the last session leaves the app running on macOS so a Dock click (or ⌘N) can open another. On Windows, closing the last window quits the app
@@ -149,7 +149,7 @@ cargo-packager only uses **PNG** icons on Linux (it skips `.icns` and `.ico`). I
 
 ## Release builds
 
-Publishing a GitHub Release runs `.github/workflows/release.yml`. That workflow packages Ursa on macOS (`.dmg`), Windows (NSIS installer), and Linux (`.deb` and `.AppImage`) and attaches those files to the release. It does not run on pull requests or ordinary pushes. Pull-request CI (`.github/workflows/rust.yml`) runs on macOS.
+Publishing a GitHub Release runs `.github/workflows/release.yml`. That workflow packages Ursa on macOS (`.dmg` plus a signed `.app.tar.gz` for in-app updates), Windows (NSIS installer), and Linux (`.deb` and `.AppImage`) and attaches those files plus `latest.json` to the release. In-app install needs the `CARGO_PACKAGER_SIGN_PRIVATE_KEY` and `CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD` repository secrets. It does not run on pull requests or ordinary pushes. Pull-request CI (`.github/workflows/rust.yml`) runs on macOS.
 
 ## Shortcuts
 
