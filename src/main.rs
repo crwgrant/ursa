@@ -1247,7 +1247,7 @@ impl Render for Workspace {
 }
 
 impl Workspace {
-    fn render_sidebar(&self, tabs: &[(usize, SharedString, bool)], cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_sidebar(&self, tabs: &[(usize, SharedString, bool)], cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let colors = theme::colors(cx);
         div()
             .w(px(self.sidebar_width))
@@ -1287,7 +1287,7 @@ impl Workspace {
             .child(settings_button(cx))
     }
 
-    fn render_tab_list(&self, tabs: &[(usize, SharedString, bool)], cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_tab_list(&self, tabs: &[(usize, SharedString, bool)], cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let can_reorder = tabs.len() > 1;
         let insert_at = self.tab_insert_at;
         let dragging_tab = self.dragging_tab;
@@ -1324,7 +1324,7 @@ impl Workspace {
             })
     }
 
-    fn render_terminal(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_terminal(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let Some(group) = self.sessions.get(self.active_session) else {
             return div().flex_1().h_full().min_w_0();
         };
@@ -1431,7 +1431,13 @@ fn split_pane_slot(grow: f32, horizontal: bool, child: AnyElement) -> impl IntoE
 }
 
 impl Workspace {
-    fn render_pane_gutter(&self, id: u64, axis: SplitAxis, colors: theme::Colors, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_pane_gutter(
+        &self,
+        id: u64,
+        axis: SplitAxis,
+        colors: theme::Colors,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let horizontal = axis == SplitAxis::Horizontal;
         div()
             .relative()
@@ -1484,7 +1490,7 @@ impl Workspace {
             )
     }
 
-    fn render_pane_tabs(&self, tabs: &[(usize, SharedString, bool)], cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_pane_tabs(&self, tabs: &[(usize, SharedString, bool)], cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let colors = theme::colors(cx);
         div()
             .id("pane-tabs")
@@ -1509,7 +1515,7 @@ impl Workspace {
             )
     }
 
-    fn render_split(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_split(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let colors = theme::colors(cx);
         div()
             .relative()
@@ -1561,7 +1567,7 @@ impl Workspace {
     }
 }
 
-fn settings_button(_cx: &App) -> impl IntoElement {
+fn settings_button(_cx: &App) -> impl IntoElement + use<> {
     div().px_2().py_2().flex_shrink_0().child(
         Button::new("open-settings")
             .ghost()
@@ -1590,7 +1596,7 @@ fn warn_if_shell_missing(shell: config::WindowsShell, cx: &mut App) {
     }
 }
 
-fn new_tab_button(cx: &mut Context<Workspace>) -> impl IntoElement {
+fn new_tab_button(cx: &mut Context<Workspace>) -> impl IntoElement + use<> {
     let workspace = cx.weak_entity();
     let show_shell_picker = cfg!(windows) && config::WindowsShell::choices().len() > 1;
     let button = Button::new("new-tab")
@@ -1675,7 +1681,7 @@ fn pane_tab(
     selected: bool,
     show_divider: bool,
     cx: &mut Context<Workspace>,
-) -> impl IntoElement {
+) -> impl IntoElement + use<> {
     let colors = theme::colors(cx);
     let background = if selected { colors.term_bg } else { colors.window };
     let accent = colors.accent;
@@ -1728,7 +1734,7 @@ fn pane_tab(
         })
 }
 
-fn close_pane_tab_button(index: usize, cx: &mut Context<Workspace>) -> impl IntoElement {
+fn close_pane_tab_button(index: usize, cx: &mut Context<Workspace>) -> impl IntoElement + use<> {
     let colors = theme::colors(cx);
     div()
         .id(("pane-tab-close", index))
@@ -1755,7 +1761,7 @@ fn close_pane_tab_button(index: usize, cx: &mut Context<Workspace>) -> impl Into
         )
 }
 
-fn close_tab_button(index: usize, cx: &mut Context<Workspace>) -> impl IntoElement {
+fn close_tab_button(index: usize, cx: &mut Context<Workspace>) -> impl IntoElement + use<> {
     let colors = theme::colors(cx);
     div()
         .id(("tab-close", index))
@@ -1791,12 +1797,12 @@ fn tab_drag_is_over(event: &DragMoveEvent<TabDrag>) -> bool {
     event.bounds.contains(&event.event.position)
 }
 
-fn tab_insert_line(cx: &App) -> impl IntoElement {
+fn tab_insert_line(cx: &App) -> impl IntoElement + use<> {
     let colors = theme::colors(cx);
     div().w_full().h(px(2.0)).rounded_full().bg(rgb(colors.accent))
 }
 
-fn tab_list_edge(id: &'static str, insert_at: usize, can_reorder: bool, cx: &mut Context<Workspace>) -> impl IntoElement {
+fn tab_list_edge(id: &'static str, insert_at: usize, can_reorder: bool, cx: &mut Context<Workspace>) -> impl IntoElement + use<> {
     div()
         .id(id)
         .when(id == "tab-list-end", |edge| edge.flex_1().min_h(px(12.0)))
@@ -1821,7 +1827,7 @@ fn tab_row(
     insert: Option<TabInsert>,
     can_reorder: bool,
     cx: &mut Context<Workspace>,
-) -> impl IntoElement {
+) -> impl IntoElement + use<> {
     let colors = theme::colors(cx);
     let background = if selected {
         rgb(colors.tab_active)
