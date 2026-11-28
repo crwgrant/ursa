@@ -271,4 +271,12 @@ mod tests {
         .unwrap();
         assert_eq!(encoded.raw.as_deref(), Some(b"\x1b[Z".as_slice()));
     }
+
+    #[test]
+    fn space_is_printable_utf8() {
+        let encoded = encode_keystroke(&key("space", Modifiers::default())).unwrap();
+        assert_eq!(encoded.utf8.as_deref(), Some(" "));
+        assert_eq!(encoded.key, ghostty_vt::key::Key::Space);
+        assert!(encoded.raw.is_none());
+    }
 }

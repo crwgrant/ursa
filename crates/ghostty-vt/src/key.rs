@@ -146,6 +146,9 @@ impl Encoder {
     }
 
     pub fn encode_to_vec(&mut self, event: &Event, vec: &mut Vec<u8>) -> Result<()> {
+        if vec.capacity() < 32 {
+            vec.reserve(32);
+        }
         loop {
             let spare = vec.spare_capacity_mut();
             let mut written = 0usize;

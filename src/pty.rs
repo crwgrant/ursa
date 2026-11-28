@@ -2,14 +2,16 @@ use std::{
     ffi::{OsStr, OsString},
     io::{Read, Write},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
     thread,
 };
 
 use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
 
+pub type PtyWriter = Arc<Mutex<Box<dyn Write + Send>>>;
+
 pub struct PtyIo {
-    pub writer: Arc<Mutex<Box<dyn Write + Send>>>,
+    pub writer: PtyWriter,
     pub master: Arc<Mutex<Box<dyn MasterPty + Send>>>,
     pub pid: Option<u32>,
 }
@@ -19,7 +21,8 @@ pub fn spawn_shell(
     rows: u16,
     cell_width: u32,
     cell_height: u32,
-    output: flume::Sender<Vec<u8>>,
+    mut on_data: impl FnMut(Vec<u8>) -> bool + Send + 'static,
+    on_exit: impl FnOnce() + Send + 'static,
     cwd: Option<&Path>,
     kind: crate::config::WindowsShell,
 ) -> Result<PtyIo, Box<dyn std::error::Error + Send + Sync>> {
@@ -58,7 +61,7 @@ pub fn spawn_shell(
             match reader.read(&mut buf) {
                 Ok(0) => break,
                 Ok(n) => {
-                    if output.send(buf[..n].to_vec()).is_err() {
+                    if !on_data(buf[..n].to_vec()) {
                         break;
                     }
                 }
@@ -66,6 +69,7 @@ pub fn spawn_shell(
             }
         }
         let _ = child.wait();
+        on_exit();
     })?;
 
     Ok(PtyIo {
@@ -115,6 +119,11 @@ fn default_shell(kind: crate::config::WindowsShell) -> ShellLaunch {
 }
 
 fn login_path() -> Option<OsString> {
+    static CACHED: OnceLock<Option<OsString>> = OnceLock::new();
+    CACHED.get_or_init(compute_login_path).clone()
+}
+
+fn compute_login_path() -> Option<OsString> {
     let appdir = packaged_appdir();
     let mut dirs = Vec::new();
     let mut push = |path: PathBuf| {
@@ -378,10 +387,9 @@ pub fn write_pty(writer: &Mutex<Box<dyn Write + Send>>, data: &[u8]) {
     if data.is_empty() {
         return;
     }
-    if let Ok(mut writer) = writer.lock() {
-        let _ = writer.write_all(data);
-        let _ = writer.flush();
-    }
+    let mut writer = writer.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _ = writer.write_all(data);
+    let _ = writer.flush();
 }
 
 #[cfg(test)]
