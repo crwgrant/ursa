@@ -25,7 +25,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: ci
-          cache-on-failure: true
           cache-workspace-crates: true
 
       - name: Format
